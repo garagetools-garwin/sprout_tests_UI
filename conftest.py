@@ -958,3 +958,17 @@ def browser_context_args(browser_context_args):
         **browser_context_args,
         "permissions": ["clipboard-read", "clipboard-write"]
     }
+
+
+PROD_HOSTS = ("sprout-store.ru", "www.sprout-store.ru")
+
+
+def pytest_collection_modifyitems(config, items):
+    """Тесты с маркером stage_only (создают заказы и т. п.) на проде пропускаются."""
+    from urllib.parse import urlparse
+    host = urlparse(config.getoption("--url")).hostname or ""
+    if host in PROD_HOSTS:
+        skip = pytest.mark.skip(reason="stage_only: на проде не запускается — тест создаёт данные, недопустимые на проде")
+        for item in items:
+            if "stage_only" in item.keywords:
+                item.add_marker(skip)
