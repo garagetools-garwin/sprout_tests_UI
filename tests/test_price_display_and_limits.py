@@ -43,6 +43,7 @@ def _open_contract_as_seller(page_fixture, base_url):
 
 
 @allure.title("Продавец: режим отображения цен по договору сохраняется после перезагрузки")
+@allure.severity(allure.severity_level.NORMAL)
 @allure.tag("AI", "claude", "price-display-mode", "regression")
 @pytest.mark.ai
 @pytest.mark.claude
@@ -75,6 +76,7 @@ def test_contract_price_display_mode_is_saved(base_url, page_fixture, mode):
 
 
 @allure.title("Персональный лимит 0 ₽ можно установить и он сохраняется как 0, а не 1 ₽ (дефект D3)")
+@allure.severity(allure.severity_level.MINOR)
 @allure.tag("AI", "claude", "personal-limits", "bug-D3")
 @allure.description(
     "D3: в PersonalLimitChangeModal.tsx 0 трактуется как «пусто» (`balance ? ... : null`, "
@@ -171,6 +173,7 @@ def _get_catalog_prices(page, base_url) -> list:
 
 
 @allure.title("Покупатель видит цены в каталоге в режиме, выбранном продавцом в договоре")
+@allure.severity(allure.severity_level.NORMAL)
 @allure.tag("AI", "claude", "price-display-mode", "regression")
 @allure.description(
     "Продавец по очереди включает режимы «Только без НДС», «Без НДС и с НДС», «С НДС». "
@@ -235,6 +238,7 @@ SUPPLY_NOT_FOUND_TOAST = "text=Поставка не найдена"
 
 
 @allure.title("Автор открывает позицию заявки на согласовании без ошибки «Поставка не найдена» (дефект D1)")
+@allure.severity(allure.severity_level.MINOR)
 @allure.tag("AI", "claude", "approval", "bug-D1")
 @allure.description(
     "D1: клик по позиции заявки в статусе «На согласовании» показывает toast «Поставка не найдена»: "
@@ -330,6 +334,7 @@ def _cancel_request(page, base_url, request_id):
 
 
 @allure.title("Заказ сверх остатка личного лимита отклоняется сервером, если остаток уменьшился при открытой корзине (дефект D4)")
+@allure.severity(allure.severity_level.CRITICAL)
 @allure.tag("AI", "claude", "personal-limits", "bug-D4")
 @allure.description(
     "D4: basket.service.ts (createRequest) для аккаунтов вне LIMIT_APPROVAL_ACCOUNT_IDS сравнивает с лимитом "
@@ -342,6 +347,7 @@ def _cancel_request(page, base_url, request_id):
 @pytest.mark.ai
 @pytest.mark.claude
 @pytest.mark.xfail(strict=True, reason="D4: сервер проверяет лимит без умножения на количество")
+@pytest.mark.stage_only  # создаёт заказ, если дефект есть: на проде тестовые заказы не создаём
 def test_order_over_personal_limit_is_rejected_by_server(base_url, page_fixture):
     comment = f"UI QA D4 {re.sub(r'[^0-9]', '', str(__import__('time').time()))[:10]} — не исполнять"
 

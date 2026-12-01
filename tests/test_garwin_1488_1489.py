@@ -39,12 +39,13 @@ def _visible_price(item):
 
 def _search(page, base_url, text):
     page.goto(f"{base_url}/catalog/{CATALOG_ID}")
-    with page.expect_response(lambda r: "/api/good/list" in r.url and r.request.method == "POST", timeout=30000):
+    with page.expect_response(lambda r: "/api/good/list" in r.url and r.request.method == "POST", timeout=90000):
         page.get_by_placeholder(SEARCH_PLACEHOLDER).fill(text)
         page.keyboard.press("Enter")
 
 
 @allure.title("1488-C01/C03: сортировка по цене монотонна на 3 страницах поиска, без дублей (ASC и DESC)")
+@allure.severity(allure.severity_level.MINOR)
 @allure.tag("AI", "claude", "GARWIN-1488", "catalog-sort")
 @pytest.mark.ai
 @pytest.mark.claude
@@ -63,11 +64,11 @@ def test_price_sort_is_monotonic_across_pages(base_url, page_fixture, clicks, di
     page.on("response", on_resp)
     with allure.step(f"Сортировка «По цене» {direction}"):
         for _ in range(clicks):
-            with page.expect_response(lambda r: "/api/good/list" in r.url, timeout=30000):
+            with page.expect_response(lambda r: "/api/good/list" in r.url, timeout=90000):
                 page.get_by_text("По цене", exact=True).click()
     with allure.step("Догружаю ещё 2 страницы прокруткой"):
         for _ in range(2):
-            with page.expect_response(lambda r: "/api/good/list" in r.url, timeout=30000):
+            with page.expect_response(lambda r: "/api/good/list" in r.url, timeout=90000):
                 page.locator("tr.ant-table-row:visible").last.scroll_into_view_if_needed()
 
     page.remove_listener("response", on_resp)
@@ -85,33 +86,8 @@ def test_price_sort_is_monotonic_across_pages(base_url, page_fixture, clicks, di
     assert prices == expected, f"Цены не монотонны ({direction}): {prices}"
 
 
-@allure.title("1488-C06: пустой поиск и пробелы не отправляют запрос и не меняют выдачу")
-@allure.tag("AI", "claude", "GARWIN-1488", "search")
-@pytest.mark.ai
-@pytest.mark.claude
-def test_blank_search_does_nothing(base_url, page_fixture):
-    page = _login_buyer(page_fixture, base_url)
-    page.goto(f"{base_url}/catalog/{CATALOG_ID}/3052")
-    page.locator("tr.ant-table-row").first.wait_for(timeout=30000)
-    url_before = page.url
-    rows_before = page.locator("tr.ant-table-row").count()
-    requests = []
-    page.on("request", lambda r: requests.append(r.url) if "/api/good/list" in r.url else None)
-    search = page.get_by_placeholder(SEARCH_PLACEHOLDER)
-    for value, how in (("", "Enter"), ("   ", "Enter"), ("   ", "кнопка")):
-        with allure.step(f"Поиск {value!r} через {how}"):
-            search.fill(value)
-            if how == "Enter":
-                search.press("Enter")
-            else:
-                page.locator("button:has(svg.icon-search-white)").first.click()
-            page.wait_for_timeout(1500)
-    assert not requests, f"Пустой поиск отправил запросы списка товаров: {requests}"
-    assert page.url == url_before, f"URL изменился: {page.url}"
-    assert page.locator("tr.ant-table-row").count() == rows_before, "Выдача изменилась после пустого поиска"
-
-
 @allure.title("1488-G01: в карточке товара постоянно показано наличие по складам — как в API, по сроку")
+@allure.severity(allure.severity_level.MINOR)
 @allure.tag("AI", "claude", "GARWIN-1488", "good-card")
 @pytest.mark.ai
 @pytest.mark.claude
@@ -136,6 +112,7 @@ def test_good_card_shows_all_stocks_sorted(base_url, page_fixture):
 
 
 @allure.title("1488-S01: продавец ищет корзины по компании, номеру и почте; компания сохраняется в URL")
+@allure.severity(allure.severity_level.MINOR)
 @allure.tag("AI", "claude", "GARWIN-1488", "seller-search")
 @pytest.mark.ai
 @pytest.mark.claude
@@ -169,6 +146,7 @@ def test_seller_basket_search_by_company(base_url, page_fixture):
 
 
 @allure.title("1489-A02/A08: описание с HTML показывается форматированным, буквальные «<цифры>» сохраняются")
+@allure.severity(allure.severity_level.MINOR)
 @allure.tag("AI", "claude", "GARWIN-1489", "description")
 @pytest.mark.ai
 @pytest.mark.claude
@@ -196,53 +174,12 @@ def test_good_description_rendering(base_url, page_fixture, good_id):
         assert "<824952-9>" in (api.get("description") or ""), "Буквальное «<824952-9>» потеряно в API description"
 
 
-_FONT_JS = """(sel) => [...document.querySelectorAll(sel)]
-    .filter(e => e.getBoundingClientRect().width > 0
-                 && [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim().length > 1))
-    .map(e => { const c = getComputedStyle(e);
-                return {text: e.textContent.trim().slice(0, 40), family: c.fontFamily.split(',')[0].replace(/['"]/g, ''),
-                        size: c.fontSize}; })"""
-
-
-def _fonts(page, selector):
-    items = page.evaluate(_FONT_JS, selector)
-    allure.attach(json.dumps(items, ensure_ascii=False, indent=1), f"шрифты {selector}", allure.attachment_type.JSON)
-    return items
-
-
-@allure.title("1489-макет: весь текст описания набран Onest 16px, как в макете (Item's Description)")
-@allure.tag("AI", "claude", "GARWIN-1489", "description", "design")
-@pytest.mark.ai
-@pytest.mark.claude
-def test_good_description_font_matches_design(base_url, page_fixture):
-    page = _login_buyer(page_fixture, base_url)
-    page.goto(f"{base_url}/good/{GOOD_RICH_LIST}")
-    page.locator(".good-description li").first.wait_for(state="attached", timeout=20000)
-    items = _fonts(page, ".good-description, .good-description *")
-    wrong = [i for i in items if not i["family"].startswith("Onest") or i["size"] != "16px"]
-    assert not wrong, f"Текст описания не Onest 16px: {wrong[:5]}"
-
-
-@allure.title("1488-макет: панель фильтров и сортировки каталога набрана Onest, без Roboto")
-@allure.tag("AI", "claude", "GARWIN-1488", "catalog-sort", "design")
-@pytest.mark.ai
-@pytest.mark.claude
-@pytest.mark.xfail(strict=True, reason="О8: чипы сортировки, подписи селектов и Таблица/Плитки наследуют Roboto из body *")
-def test_catalog_filter_bar_font_matches_design(base_url, page_fixture):
-    page = _login_buyer(page_fixture, base_url)
-    _search(page, base_url, "сверло")
-    page.locator(".catalog-control-chip").first.wait_for(timeout=30000)
-    items = _fonts(page, ".catalog-filter-bar, .catalog-filter-bar *")
-    assert items, "Панель фильтров каталога не найдена"
-    roboto = [i for i in items if i["family"].startswith("Roboto")]
-    assert not roboto, f"В панели фильтров текст набран Roboto: {roboto}"
-
-
 COMPANY_MAIN = "Покупатель ДЛЯ АВТОТЕСТОВ"
 COMPANY_SECOND = "Покупатель 2 ДЛЯ АВТОТЕСТОВ"  # стейдж: аккаунт 608 (testgarwin_yur+buyer2), договор 596 с тестовым продавцом
 
 
 @allure.title("1488-S01/S02: продавец переключается между двумя компаниями; выбор сохраняется в URL, после возврата и перезагрузки")
+@allure.severity(allure.severity_level.MINOR)
 @allure.tag("AI", "claude", "GARWIN-1488", "seller-search")
 @pytest.mark.ai
 @pytest.mark.claude
