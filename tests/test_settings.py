@@ -2,11 +2,13 @@ import os
 import re
 import time
 from asyncio import wait_for
+from decimal import ROUND_CEILING
 
 import allure
 import pytest
 from playwright.sync_api import expect
 
+from page_opjects.price_expectations import api_response, expect_money, money, primary_unit
 from conftest import get_category_url_by_key
 from page_opjects.autorization_page import AutorizationPage
 from page_opjects.home_page import HomePage
@@ -25,57 +27,58 @@ from page_opjects.settings_page.warehouses_settings_page import WarehousesSettin
 """Страница Контракты"""
 @allure.title("Округление копеек в листинге через настройку в Контрактах")
 def test_rounding_toggle_affects_listing_prices(base_url, page_fixture):
-    # page = page_fixture(role="buyer_admin")
-
     page = page_fixture()
-    listing = ListingPage(page)
-    contracts = ContractsSettingsPage(page)
-    autorization_page = AutorizationPage(page)
+    contracts, auth = ContractsSettingsPage(page), AutorizationPage(page)
+    auth.open(base_url)
+    assert auth.admin_buyer_authorize() == "testgarwin_yur@mail.ru", "Требуется тестовый покупатель"
 
-    autorization_page.open(base_url)
-    autorization_page.admin_buyer_authorize()
-
-    with allure.step("Проверяю, что округление выключено"):
+    def set_rounding(enabled):
         contracts.open(base_url)
-        # Если тумблер по умолчанию включён, выключаем его
-        contracts.disable_total_rounding()
-        assert not contracts.is_total_rounding_enabled(), "Тумблер округления должен быть выключен перед проверкой листинга"
+        if contracts.is_total_rounding_enabled() != enabled:
+            page.locator(contracts.ROUND_TOTAL_TOGGLE_BUTTON).click()
+            state = "включено" if enabled else "отключено"
+            # Success toast is emitted after the debounced account save, not on click.
+            expect(page.get_by_text(f"Округление итоговой суммы спецификации {state}.", exact=True)).to_be_visible()
+            contracts.open(base_url)
+        expect(page.locator(contracts.ROUND_TOTAL_TOGGLE_BUTTON)).to_have_attribute("aria-checked", str(enabled).lower())
 
-    with allure.step("Проверяю, что цены содержат ненулевые копейки"):
-        page.goto(get_category_url_by_key(base_url, "/catalog/9/3707"))
-        assert listing.has_non_zero_kopecks(), "В листинге не найдено цен с ненулевыми копейками"
-        original_prices = listing.get_price_data()
-        # allure.attach(
-        #     str(original_prices),
-        #     name="Исходные цены",
-        #     attachment_type=allure.attachment_type.TEXT
-        # )
+    def listing(path):
+        with page.expect_response(api_response(base_url, "/api/good/list", "POST")) as result:
+            page.goto(base_url + path)
+        assert result.value.ok, f"Каталог {path}: HTTP {result.value.status}"
+        return result.value.json()["data"]
 
+    def check_primary(good):
+        row = page.locator(f'tr.ant-table-row[data-row-key="{good["id"]}"]')
+        price = row.locator("td.catalog-good-offer-cell > div > span.ff-medium.fs-s")
+        expect_money(price, primary_unit(good))
 
-    with allure.step("Включаю округление"):
-        contracts.open(base_url)
-        contracts.enable_total_rounding()
-        assert contracts.is_total_rounding_enabled(), "Тумблер округления не включился"
+    contracts.open(base_url)
+    original_setting = contracts.is_total_rounding_enabled()
+    try:
+        set_rounding(False)
+        # Match by product ID, not row index. Gross cents do not imply fractional net.
+        for path in ("/catalog/9/3707", "/catalog/9/2988", "/catalog/9"):
+            before = next((g for g in listing(path) if g.get("price") is not None
+                           and money(g["price"]) % 1 != 0 and money(g["price"]) > 0), None)
+            if before is not None:
+                break
+        else:
+            pytest.skip("В тестовом каталоге не найден товар с дробной ценой без НДС для проверки округления")
 
-    with allure.step("Возвращаюсь в листинг и проверяю правильность округления"):
-        page.goto(get_category_url_by_key(base_url, "/catalog/9/3707"))
-
-        is_rounded, message = listing.are_prices_rounded_up(original_prices)
-
-        # current_prices = listing.get_price_data()
-
-        # allure.attach(
-        #     str(current_prices),
-        #     name="Цены после округления",
-        #     attachment_type=allure.attachment_type.TEXT
-        # )
-
-        assert is_rounded, f"Округление работает некорректно: {message}"
-
-    with allure.step("Дополнительная проверка: все копейки равны 00"):
-        current_prices = listing.get_price_data()
-        kopecks_list = [p["kopecks"] for p in current_prices]
-        assert all(k == 0 for k in kopecks_list), f"Найдены ненулевые копейки: {kopecks_list}"
+        check_primary(before)
+        set_rounding(True)
+        items = listing(path)
+        after = next((g for g in items if g["id"] == before["id"]), None)
+        assert after is not None, f"Товар {before['id']} исчез из проверяемой страницы каталога"
+        assert before.get("priceDisplayMode") == after.get("priceDisplayMode")
+        raw_net = money(before["price"])
+        expected_net = raw_net.to_integral_value(rounding=ROUND_CEILING)
+        assert money(after["price"]) == expected_net, f"Товар {before['id']}: без НДС {raw_net} → {after['price']}, ожидалось {expected_net}"
+        # The primary price in with_vat mode may still have kopecks after net rounding.
+        check_primary(after)
+    finally:
+        set_rounding(original_setting)
 
 
 @allure.title("Проверка работы блока «Лимиты на закупку»")

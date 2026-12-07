@@ -79,14 +79,10 @@ def test_contract_price_display_mode_is_saved(base_url, page_fixture, mode):
 @allure.severity(allure.severity_level.MINOR)
 @allure.tag("AI", "claude", "personal-limits", "bug-D3")
 @allure.description(
-    "D3: в PersonalLimitChangeModal.tsx 0 трактуется как «пусто» (`balance ? ... : null`, "
-    "`disabled={!balance}`, `min={DEFAULT_VALUE_1}`). Кнопка «Сохранить» неактивна для 0, "
-    "в существующем лимите 0 превращается в 1. Тест помечен xfail(strict): "
-    "после исправления он начнёт проходить и xfail нужно снять."
+    "Создание нового персонального лимита 0 ₽: значение сохраняется как 0. Существующие лимиты не изменяются; тест удаляет созданный лимит."
 )
 @pytest.mark.ai
 @pytest.mark.claude
-@pytest.mark.xfail(strict=True, reason="D3: нулевой персональный лимит нельзя сохранить через UI (решено исправить 26.11)")
 def test_personal_limit_zero_can_be_saved(base_url, page_fixture):
     page = page_fixture()
     auth = AutorizationPage(page)
@@ -241,14 +237,10 @@ SUPPLY_NOT_FOUND_TOAST = "text=Поставка не найдена"
 @allure.severity(allure.severity_level.MINOR)
 @allure.tag("AI", "claude", "approval", "bug-D1")
 @allure.description(
-    "D1: клик по позиции заявки в статусе «На согласовании» показывает toast «Поставка не найдена»: "
-    "фронт запрашивает GET /api/supply/{id строки}, а у заявки на согласовании поставки ещё нет → 404. "
-    "Тест только читает данные: кликает по названию позиции, кнопку «Согласовать» не трогает. "
-    "Помечен xfail(strict): после исправления начнёт проходить — xfail снять."
+    "Автор открывает позицию заявки на согласовании: API не возвращает ошибку, уведомление об отсутствующей поставке не появляется. Заказ не изменяется."
 )
 @pytest.mark.ai
 @pytest.mark.claude
-@pytest.mark.xfail(strict=True, reason="D1: GET /api/supply/{id} → 404 для заявки на согласовании")
 def test_pending_request_item_opens_without_error(base_url, page_fixture):
     page = page_fixture()
     auth = AutorizationPage(page)
