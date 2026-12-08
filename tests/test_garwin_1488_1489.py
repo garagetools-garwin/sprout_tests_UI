@@ -7,11 +7,14 @@ UI-приёмка GARWIN-1488 (сортировка по цене, пустой 
 """
 import json
 import re
+from collections import Counter
 
 import allure
 import pytest
 
+from conftest import get_category_url_by_key
 from page_opjects.autorization_page import AutorizationPage
+from page_opjects.price_expectations import api_response
 
 CATALOG_ID = 9
 SEARCH_PLACEHOLDER = "Искать по названию или артикулу товара"
@@ -86,29 +89,80 @@ def test_price_sort_is_monotonic_across_pages(base_url, page_fixture, clicks, di
     assert prices == expected, f"Цены не монотонны ({direction}): {prices}"
 
 
-@allure.title("1488-G01: в карточке товара постоянно показано наличие по складам — как в API, по сроку")
+def _open_good_and_get_stocks(page, base_url, good_id):
+    with page.expect_response(api_response(base_url, f"/api/good/{good_id}", "GET"), timeout=30000) as response:
+        page.goto(f"{base_url}/good/{good_id}")
+    assert response.value.ok, f"Карточка товара {good_id}: HTTP {response.value.status}"
+    return response.value.json().get("remains") or []
+
+
+def _stock_key(stock):
+    return stock["stockName"], f'{stock["count"]}шт'
+
+
+def _stock_candidates(page, base_url):
+    listing_url = get_category_url_by_key(base_url, "/catalog/9/3707")
+    with page.expect_response(api_response(base_url, "/api/good/list", "POST"), timeout=30000) as response:
+        page.goto(listing_url)
+    catalog = response.value
+    assert catalog.ok, f"Тестовый каталог: HTTP {catalog.status}"
+    return list(dict.fromkeys(item["id"] for item in catalog.json()["data"]
+                              if item["id"] != GOOD_TWO_STOCKS))[:5]
+
+
+def _stock_fixture(page, base_url, check_sorting):
+    def suitable(stocks):
+        if not check_sorting:
+            return bool(stocks)
+        return (len({stock["deliveryInDays"] for stock in stocks}) >= 2
+                and len({_stock_key(stock) for stock in stocks}) == len(stocks))
+
+    checked = [GOOD_TWO_STOCKS]
+    stocks = _open_good_and_get_stocks(page, base_url, GOOD_TWO_STOCKS)
+    if suitable(stocks):
+        return stocks
+
+    # Остатки меняются независимо от релиза. Ищем замену только в тестовом каталоге.
+    for good_id in _stock_candidates(page, base_url):
+        checked.append(good_id)
+        stocks = _open_good_and_get_stocks(page, base_url, good_id)
+        if suitable(stocks):
+            return stocks
+
+    required = "склады с разными сроками" if check_sorting else "остатки"
+    pytest.skip(f"В тестовом каталоге не найдены {required}; проверены товары {checked}")
+
+
+def _assert_stock_rows(block, remains, check_sorting):
+    rows = [line.split("\t") for line in block.splitlines() if "\t" in line]
+    observed = [(row[0].strip(), re.sub(r"\s+", "", row[1])) for row in rows]
+    expected = [_stock_key(stock) for stock in remains]
+    assert Counter(observed) == Counter(expected), (
+        f"Склады и количества в карточке не совпали с API: {observed}, ожидались {expected}"
+    )
+    if check_sorting:
+        delivery_by_row = {_stock_key(stock): stock["deliveryInDays"] for stock in remains}
+        days_in_ui_order = [delivery_by_row[key] for key in observed]
+        assert days_in_ui_order == sorted(days_in_ui_order), f"Склады не упорядочены по сроку: {days_in_ui_order}"
+
+
+
+@allure.title("1488-G01: наличие товара по складам, как в API ({coverage})")
 @allure.severity(allure.severity_level.MINOR)
 @allure.tag("AI", "claude", "GARWIN-1488", "good-card")
 @pytest.mark.ai
 @pytest.mark.claude
-def test_good_card_shows_all_stocks_sorted(base_url, page_fixture):
+@pytest.mark.parametrize("coverage", ["отображение остатков", "порядок по сроку"],
+                         ids=["stock-display", "stock-sort"])
+def test_good_card_shows_all_stocks_sorted(base_url, page_fixture, coverage):
     page = _login_buyer(page_fixture, base_url)
-    with page.expect_response(lambda r: re.search(rf"/api/good/{GOOD_TWO_STOCKS}(\?|$)", r.url) is not None
-                              and r.request.method == "GET", timeout=30000) as resp:
-        page.goto(f"{base_url}/good/{GOOD_TWO_STOCKS}")
-    remains = resp.value.json().get("remains") or []
+    check_sorting = coverage == "порядок по сроку"
+    remains = _stock_fixture(page, base_url, check_sorting)
     header = page.get_by_text("Наличие по складам", exact=True)
     header.wait_for(timeout=15000)
     block = header.locator("xpath=..").inner_text()
     allure.attach(block, "блок «Наличие по складам»", allure.attachment_type.TEXT)
-    assert len(remains) >= 2, f"Ожидалось минимум 2 склада у товара {GOOD_TWO_STOCKS}, API: {remains}"
-    positions = []
-    for r in remains:
-        assert r["stockName"] in block, f"Склад «{r['stockName']}» из API не показан в карточке"
-        assert f"{r['count']} шт" in block, f"Количество {r['count']} шт склада «{r['stockName']}» не показано"
-        positions.append((block.index(r["stockName"]), r["deliveryInDays"]))
-    days_in_ui_order = [d for _, d in sorted(positions)]
-    assert days_in_ui_order == sorted(days_in_ui_order), f"Склады не упорядочены по сроку: {days_in_ui_order}"
+    _assert_stock_rows(block, remains, check_sorting)
 
 
 @allure.title("1488-S01: продавец ищет корзины по компании, номеру и почте; компания сохраняется в URL")
