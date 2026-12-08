@@ -1,4 +1,7 @@
-from datetime import datetime
+from collections.abc import Callable
+from pathlib import Path
+from uuid import uuid4
+
 import allure
 import pytest
 from dotenv import load_dotenv
@@ -8,7 +11,7 @@ import re
 import json
 import pyperclip
 from datetime import datetime
-from playwright.sync_api import Browser, Page, expect, TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import Browser, BrowserContext, Page, expect, TimeoutError as PlaywrightTimeoutError
 
 from page_opjects.autorization_page import AutorizationPage
 from page_opjects.home_page import HomePage
@@ -305,7 +308,9 @@ def page_factory(
     browser: Browser,
     base_url: str,
     role: str = None,
-    use_manual_login: bool = False
+    use_manual_login: bool = False,
+    *,
+    on_context_created: Callable[[BrowserContext], None] | None = None,
 ) -> Page:
 
     # Определяет окружение
@@ -324,6 +329,9 @@ def page_factory(
         context = browser.new_context(storage_state=storage_state_path, **preview_context_kwargs(base_url))
     else:
         context = browser.new_context(**preview_context_kwargs(base_url))
+
+    if on_context_created is not None:
+        on_context_created(context)
 
     # Логируем ответы 5xx (метод, URL без query, начало тела) — для диагностики ошибок бэкенда в логах CI
     def _log_5xx(response):
@@ -404,41 +412,67 @@ def _dismiss_city_modal(page, timeout: int = 1500):
     title.wait_for(state="hidden", timeout=5000)
 
 # === ЕДИНАЯ ФИКСТУРА С ТРАССИРОВКОЙ === #
-# Фикстура оборачивает кастомный page и управляет окружением, трассировкой и прочим.
 @pytest.fixture()
 def page_fixture(browser: Browser, request, base_url):
-    pages = []
+    contexts: dict[BrowserContext, Path | None] = {}
+    # Playwright traces include DOM and can contain credentials. Never write/attach
+    # raw traces in CI, where Allure results are uploaded and may be public.
+    trace_locally = not (os.getenv("CI") or os.getenv("GITHUB_ACTIONS"))
+
+    def track_context(context: BrowserContext):
+        # Register close before any operation that might fail during setup.
+        contexts[context] = None
+        if not trace_locally:
+            return
+
+        safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", request.node.name)[:80]
+        trace_dir = Path.cwd() / "traces"
+        trace_dir.mkdir(exist_ok=True)
+        suffix = uuid4().hex  # Unique across reruns, processes and multiple pages per test.
+        trace_path = trace_dir / f"{safe_name}_{suffix}.zip"
+        context.tracing.start(screenshots=True, snapshots=True, sources=True)
+        contexts[context] = trace_path
 
     def create_page(role: str = None, use_manual_login: bool = False):
-        page = page_factory(browser, base_url, role, use_manual_login)
-        pages.append(page)
-
-        current_time = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-        safe_name = re.sub(r'[\\/*?:"<>|\[\]]', '_', request.node.name)
-        trace_path = os.path.join(os.getcwd(), f'traces/{safe_name}_{current_time}_{len(pages)}.zip')
-        os.makedirs(os.path.dirname(trace_path), exist_ok=True)
-
-        page.context.tracing.start(screenshots=True, snapshots=False)
-        page._trace_path = trace_path
-
-        # Снимаем модалку выбора города, если она появилась
+        page = page_factory(browser, base_url, role, use_manual_login, on_context_created=track_context)
         _dismiss_city_modal(page)
-
         return page
 
-    yield create_page
+    try:
+        yield create_page
+    finally:
+        failed = any(
+            report is not None and report.failed
+            for report in (getattr(request.node, "rep_setup", None), getattr(request.node, "rep_call", None))
+        )
+        errors = []
 
-    for page in pages:
-        trace_path = getattr(page, "_trace_path", None)
-        if trace_path:
-            if hasattr(request.node, "rep_call") and request.node.rep_call.failed:
-                page.context.tracing.stop(path=trace_path)
-                allure.attach.file(trace_path, name="trace", attachment_type='application/zip', extension='.zip')
-                allure.attach(name="failure_screenshot", body=page.screenshot(full_page=True), attachment_type=allure.attachment_type.PNG)
-                allure.attach(name="page_source", body=page.content(), attachment_type=allure.attachment_type.HTML)
-            else:
-                page.context.tracing.stop()
-        page.context.close()
+        def finish(operation, *args, **kwargs):
+            try:
+                operation(*args, **kwargs)
+            except Exception as error:
+                # A fixture teardown error is reported alongside the original test failure.
+                # Continue to save and close the remaining contexts.
+                errors.append(error)
+
+        def attach_failure_screenshot(context):
+            page = next((p for p in context.pages if not p.is_closed()), None)
+            if page is not None:
+                allure.attach(name="failure_screenshot", body=page.screenshot(full_page=True),
+                              attachment_type=allure.attachment_type.PNG)
+
+        for context, trace_path in contexts.items():
+            try:
+                if trace_path is not None:
+                    finish(context.tracing.stop, path=trace_path)
+                if failed:
+                    finish(attach_failure_screenshot, context)
+            finally:
+                finish(context.close)
+
+        if errors:
+            raise ExceptionGroup("Ошибки при сохранении трассировки или закрытии тестовых контекстов", errors)
+
 
 # === Авторизация всех ролей один раз за сессию === #
 @pytest.fixture(scope="session")
