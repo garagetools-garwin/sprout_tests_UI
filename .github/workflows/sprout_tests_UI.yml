@@ -195,10 +195,12 @@ jobs:
         env:
           ALLURE_VERSION: '2.44.0'
         run: |
-          wget -q -O /tmp/allure.tgz "https://repo.maven.apache.org/maven2/io/qameta/allure/allure-commandline/${ALLURE_VERSION}/allure-commandline-${ALLURE_VERSION}.tgz"
+          wget -q -O /tmp/allure.tgz \
+            "https://github.com/allure-framework/allure2/releases/download/${ALLURE_VERSION}/allure-${ALLURE_VERSION}.tgz"          tar -xzf /tmp/allure.tgz -C "$RUNNER_TEMP"
           tar -xzf /tmp/allure.tgz -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/allure-${ALLURE_VERSION}/bin" >> "$GITHUB_PATH"
-
+          "$RUNNER_TEMP/allure-${ALLURE_VERSION}/bin/allure" --version
+          
       - name: Generate Allure report
         if: always() && steps.check_allure.outputs.allure_results_exist == 'true'
         id: allure-report
@@ -228,9 +230,6 @@ jobs:
           # Оставляем последние KEEP_REPORTS отчетов этого стенда (только числовые папки, stage/ не трогаем)
           ls "$DST" | grep -E '^[0-9]+$' | sort -n | head -n -$((KEEP_REPORTS - 1)) | xargs -r -I{} rm -rf "$DST/{}"
 
-          # Редирект на свежий отчет стенда
-          printf '<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="refresh" content="0; URL=%s/%s/index.html">\n<meta http-equiv="Pragma" content="no-cache"><meta http-equiv="Expires" content="0">\n' "$URL" "$RUN_NUM" > "$DST/index.html"
-
           # Executor-виджет
           printf '{"name":"GitHub Actions","type":"github","reportName":"Allure Report with history","url":"%s","reportUrl":"%s/%s","buildUrl":"%s/%s/actions/runs/%s","buildName":"GitHub Actions Run #%s","buildOrder":"%s"}\n' \
             "$URL" "$URL" "$RUN_NUM" "$SERVER_URL" "$GITHUB_REPOSITORY" "$RUN_ID" "$RUN_ID" "$RUN_NUM" > allure-results/executor.json
@@ -247,10 +246,21 @@ jobs:
           cp -r allure-report/. "$DST/${RUN_NUM}/"
           cp -r allure-report/history/. "$DST/last-history/"
 
+          # Проверяем уже подготовленный для Pages отчёт
+          test -s "$DST/${RUN_NUM}/index.html"
+
+          # Редирект на свежий отчет стенда
+          printf '<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="refresh" content="0; URL=%s/%s/index.html">\n<meta http-equiv="Pragma" content="no-cache"><meta http-equiv="Expires" content="0">\n' "$URL" "$RUN_NUM" > "$DST/index.html"
+
       # Публикация отчета Allure  
       - name: Publish Allure report
         uses: peaceiris/actions-gh-pages@v4
-        if: always() && steps.check_allure.outputs.allure_results_exist == 'true' && (github.event_name != 'workflow_dispatch' || inputs.publish_report)
+        # if: always() && steps.check_allure.outputs.allure_results_exist == 'true' && (github.event_name != 'workflow_dispatch' || inputs.publish_report)
+        if: >
+          always() &&
+          steps.check_allure.outputs.allure_results_exist == 'true' &&
+          steps.allure-report.outcome == 'success' &&
+          (github.event_name != 'workflow_dispatch' || inputs.publish_report)
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_branch: gh-pages
