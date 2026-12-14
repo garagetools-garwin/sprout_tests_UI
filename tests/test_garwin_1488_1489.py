@@ -20,6 +20,9 @@ GOOD_RICH_LIST = 95014          # <p>, <strong>, <ul><li>, <br />
 GOOD_LITERAL_BRACKETS = 244459  # «Пластиковый кейс <824952-9>» — угловые скобки как текст
 GOOD_TWO_STOCKS = 101113        # два склада с разным сроком
 
+# На проде пока v1.11 без 1488/1489: нет чипов сортировки, складов в карточке, поиска компании, .good-description
+pytestmark = pytest.mark.until_release("GARWIN-1488/1489")
+
 
 def _login_buyer(page_fixture, base_url):
     page = page_fixture()

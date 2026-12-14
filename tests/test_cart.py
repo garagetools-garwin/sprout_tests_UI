@@ -6,7 +6,7 @@ from importlib import reload
 import allure
 import pytest
 from playwright.sync_api import expect
-
+from page_opjects.settings_page.contract_detail_page import ContractPriceDisplayMode
 from conftest import get_category_url_by_key
 from page_opjects.autorization_page import AutorizationPage
 from page_opjects.cart_page import CartPage
@@ -639,187 +639,849 @@ def test_display_available_purchase_limit(base_url, page_fixture):
 #         assert current_limit == initial_limit, \
 #             f"Общий лимит изменился. Было: {initial_limit}, стало: {current_limit}"
 
-
-@allure.title("Корректность расчета стоимости с НДС")
+@allure.title("Корректность расчета корзины во всех режимах отображения цен")
 def test_calculation_with_vat_full(base_url, page_fixture):
-    page = page_fixture()
-    autorization_page = AutorizationPage(page)
-    cart = CartPage(page)
-    listing = ListingPage(page)
+    CONTRACT_ID = 6
+    CONTRACT_PATH = f"/settings/contract/{CONTRACT_ID}/general"
+    CATEGORY_PATH = "/catalog/9/3059"
+    TOLERANCE = 0.011
 
-    autorization_page.open(base_url)
-    autorization_page.admin_buyer_authorize()
+    buyer_page = page_fixture()
+    buyer_auth = AutorizationPage(buyer_page)
+    cart = CartPage(buyer_page)
+    listing = ListingPage(buyer_page)
 
-    cart.open(base_url)
-    cart.clear_cart(base_url)
+    seller_page = page_fixture()
+    seller_auth = AutorizationPage(seller_page)
 
-    page.goto(get_category_url_by_key(base_url, "/catalog/9/3059"))
-    listing.add_first_item()
-    page.goto(get_category_url_by_key(base_url, "/catalog/9/3059"))
-    listing.add_second_item()
-
-    cart.open(base_url)
-    time.sleep(2)
-
-    with allure.step("Устанавливаю количество первого товара = 2"):
-        cart.set_quantity_manually(index=0, quantity=2)
-        time.sleep(1)
-
-    with allure.step("Шаг 1: Получаю стоимость товаров и проверяю расчет"):
-        goods_price = cart.get_calculation_goods_price()
-        print(f"\n{'=' * 60}")
-        print(f"goods_price (Стоимость товаров из блока калькуляции): {goods_price} ₽")
-
-        # Получаем цены отдельных товаров для проверки
-        item_prices = []
-        items_count = cart.get_cart_items_count()
-        print(f"items_count (Количество позиций в корзине): {items_count}")
-
-        for i in range(items_count):
-            item_price = cart.get_item_line_total(i)
-            item_prices.append(item_price)
-            print(f"item_prices[{i}] (Цена товара #{i + 1}): {item_price} ₽")
-
-        calculated_total = sum(item_prices)
-        print(f"calculated_total (Сумма цен всех товаров вручную): {calculated_total} ₽")
-
-        assert abs(goods_price - calculated_total) < 0.1, \
-            f"Стоимость товаров не совпадает. Ожидалось: {calculated_total}, получено: {goods_price}"
-
-    with allure.step("Шаг 2: Проверяю корректность расчета НДС"):
-        vat = cart.get_calculation_vat()
-        total = cart.get_calculation_total()
-
-        print(f"\n{'=' * 60}")
-        print(f"vat (НДС из блока калькуляции): {vat} ₽")
-        print(f"total (Итого с НДС из блока калькуляции): {total} ₽")
-
-        # Вычисляем фактический процент НДС
-        actual_vat_percent = (vat / goods_price) * 100
-        print(f"\n--- Фактический процент НДС ---")
-        print(f"vat / goods_price × 100 = {vat} / {goods_price} × 100 = {actual_vat_percent:.2f}%")
-
-        # Разные варианты расчета НДС
-        vat_20_on_top = round(goods_price * 0.2, 2)
-        vat_22_on_top = round(goods_price * 0.22, 2)
-        vat_extracted_from_total = round(total * 20 / 120, 2)
-
-        # НДС по каждому товару отдельно с округлением
-        vat_per_item_20 = sum([round(price * 0.2, 2) for price in item_prices])
-        vat_per_item_22 = sum([round(price * 0.22, 2) for price in item_prices])
-
-        print(f"\n--- Варианты расчета НДС ---")
-        print(f"vat_20_on_top (goods_price × 0.2): {vat_20_on_top} ₽")
-        print(f"vat_22_on_top (goods_price × 0.22): {vat_22_on_top} ₽")
-        print(f"vat_extracted_from_total (total × 20 / 120): {vat_extracted_from_total} ₽")
-        print(f"vat_per_item_20 (сумма НДС 20% по каждому товару): {vat_per_item_20} ₽")
-        print(f"vat_per_item_22 (сумма НДС 22% по каждому товару): {vat_per_item_22} ₽")
-
-        print(f"\n--- Сравнение с фактическим НДС ({vat} ₽) ---")
-        print(f"Разница vat - vat_20_on_top: {abs(vat - vat_20_on_top)} ₽")
-        print(f"Разница vat - vat_22_on_top: {abs(vat - vat_22_on_top)} ₽")
-        print(f"Разница vat - vat_extracted_from_total: {abs(vat - vat_extracted_from_total)} ₽")
-        print(f"Разница vat - vat_per_item_20: {abs(vat - vat_per_item_20)} ₽")
-        print(f"Разница vat - vat_per_item_22: {abs(vat - vat_per_item_22)} ₽")
-
-        # Определяем какой вариант используется
-        tolerance = 1.0  # Допуск 1 рубль из-за округлений
-
-        if abs(vat - vat_20_on_top) < tolerance:
-            expected_vat = vat_20_on_top
-            vat_method = "НДС 20% от общей стоимости"
-        elif abs(vat - vat_22_on_top) < tolerance:
-            expected_vat = vat_22_on_top
-            vat_method = "НДС 22% от общей стоимости"
-        elif abs(vat - vat_extracted_from_total) < tolerance:
-            expected_vat = vat_extracted_from_total
-            vat_method = "НДС выделен из итого (20/120)"
-        elif abs(vat - vat_per_item_20) < tolerance:
-            expected_vat = vat_per_item_20
-            vat_method = "НДС 20% по каждому товару с округлением"
-        elif abs(vat - vat_per_item_22) < tolerance:
-            expected_vat = vat_per_item_22
-            vat_method = "НДС 22% по каждому товару с округлением"
-        else:
-            # Если ничего не подошло - просто проверяем что Итого = Стоимость + НДС
-            expected_vat = vat
-            vat_method = f"Нестандартный расчет (фактически ~{actual_vat_percent:.1f}%)"
-
-        print(f"\nИспользуемый метод: {vat_method}")
-        print(f"expected_vat (Ожидаемый НДС): {expected_vat} ₽")
-
-        allure.attach(
-            f"Фактический НДС: {vat}\n"
-            f"Фактический процент: {actual_vat_percent:.2f}%\n"
-            f"Метод: {vat_method}",
-            name="Проверка НДС"
+    def assert_money(actual, expected, name):
+        assert abs(actual - expected) < TOLERANCE, (
+            f"{name}: ожидалось {expected:.2f} ₽, "
+            f"получено {actual:.2f} ₽"
         )
 
-    with allure.step("Шаг 3: Проверяю корректность итоговой суммы с НДС"):
-        print(f"\n{'=' * 60}")
-        print(f"--- Проверка итоговой суммы ---")
+    def assert_list(actual, expected, name):
+        assert len(actual) == len(expected), (
+            f"{name}: разное количество позиций: "
+            f"{len(actual)} != {len(expected)}"
+        )
 
-        expected_total = goods_price + vat
-        print(f"goods_price + vat = {goods_price} + {vat} = {expected_total} ₽")
-        print(f"total (фактический): {total} ₽")
-        print(f"Разница: {abs(total - expected_total)} ₽")
+        for index, (actual_value, expected_value) in enumerate(
+            zip(actual, expected)
+        ):
+            assert_money(
+                actual_value,
+                expected_value,
+                f"{name}, позиция #{index + 1}",
+            )
 
-        # Главная проверка: Итого = Стоимость товаров + НДС
-        assert abs(total - expected_total) < 0.1, \
-            f"Итоговая сумма некорректна. Ожидалось: {expected_total}, получено: {total}"
+    def switch_mode(mode):
+        print()
+        print("=" * 90)
+        print(f'ПЕРЕКЛЮЧЕНИЕ РЕЖИМА -> "{mode}"')
+        print("=" * 90)
 
-    with allure.step("Шаг 4: Увеличиваю количество товара в позиции №1 на 1 шт"):
-        old_goods_price = goods_price
-        old_vat = vat
-        old_total = total
+        with allure.step(f"Переключаю договор в режим «{mode}»"):
+            seller_page.goto(base_url + CONTRACT_PATH)
 
-        print(f"\n{'=' * 60}")
-        print(f"--- Значения ДО увеличения количества ---")
-        print(f"old_goods_price: {old_goods_price} ₽")
-        print(f"old_vat: {old_vat} ₽")
-        print(f"old_total: {old_total} ₽")
-#TODO сменить локатор уменьшения количества
-        cart.increase_quantity_by_button(index=0, count=1)
-        time.sleep(2)
+            assert price_mode.set_mode(mode), (
+                f"Не удалось установить режим «{mode}»"
+            )
 
-    with allure.step("Проверяю, что все строчки стоимости пересчитались"):
-        new_goods_price = cart.get_calculation_goods_price()
-        new_vat = cart.get_calculation_vat()
-        new_total = cart.get_calculation_total()
+            # Проверяем не только toast, но и фактическое
+            # сохранение настройки.
+            seller_page.reload()
 
-        print(f"\n--- Значения ПОСЛЕ увеличения количества ---")
-        print(f"new_goods_price: {new_goods_price} ₽")
-        print(f"new_vat: {new_vat} ₽")
-        print(f"new_total: {new_total} ₽")
+            actual_mode = price_mode.get_mode()
 
-        print(f"\n--- Изменения ---")
-        print(f"Стоимость: {old_goods_price} → {new_goods_price} (+{new_goods_price - old_goods_price} ₽)")
-        print(f"НДС: {old_vat} → {new_vat} (+{new_vat - old_vat} ₽)")
-        print(f"Итого: {old_total} → {new_total} (+{new_total - old_total} ₽)")
+            print(f"Запрошенный режим: {mode}")
+            print(f"Фактический режим после reload: {actual_mode}")
 
-        assert new_goods_price > old_goods_price, \
-            f"Стоимость товаров не увеличилась"
+            assert actual_mode == mode, (
+                f"После перезагрузки установлен режим "
+                f"«{actual_mode}», ожидался «{mode}»"
+            )
 
-        assert new_vat > old_vat, \
-            f"НДС не увеличился"
+        # Открываем ту же самую корзину заново.
+        cart.open(base_url)
+        buyer_page.wait_for_load_state("networkidle")
 
-        assert new_total > old_total, \
-            f"Итоговая сумма не увеличилась"
+    # ================================================================
+    # Авторизация
+    # ================================================================
 
-    with allure.step("Проверяю корректность новых расчетов"):
-        print(f"\n{'=' * 60}")
-        print(f"--- Проверка новых расчетов ---")
+    buyer_auth.open(base_url)
+    buyer_auth.admin_buyer_authorize()
 
-        expected_new_total = new_goods_price + new_vat
-        print(f"new_goods_price + new_vat = {new_goods_price} + {new_vat} = {expected_new_total} ₽")
-        print(f"new_total (фактический): {new_total} ₽")
+    seller_auth.open(base_url)
+    seller_auth.admin_seller_authorize()
 
-        assert abs(new_total - expected_new_total) < 0.1, \
-            f"Новая итоговая сумма некорректна. Ожидалось: {expected_new_total}, получено: {new_total}"
+    # ================================================================
+    # Запоминаем реальный исходный режим договора
+    # ================================================================
 
-        print(f"\n{'=' * 60}")
-        print("ТЕСТ ПРОЙДЕН УСПЕШНО!")
-        print(f"{'=' * 60}\n")
+    seller_page.goto(base_url + CONTRACT_PATH)
+
+    price_mode = ContractPriceDisplayMode(seller_page)
+    initial_mode = price_mode.get_mode()
+
+    print()
+    print("=" * 90)
+    print("ИСХОДНОЕ СОСТОЯНИЕ")
+    print("=" * 90)
+    print(f"Исходный режим договора №{CONTRACT_ID}: {initial_mode}")
+
+    assert initial_mode in ContractPriceDisplayMode.ALL_MODES, (
+        f"Неизвестный исходный режим договора: {initial_mode!r}"
+    )
+
+    try:
+        # ============================================================
+        # Подготавливаем ОДНУ корзину.
+        #
+        # Два товара из той же категории, первый товар ×2.
+        # ============================================================
+
+        cart.clear_cart(base_url)
+
+        buyer_page.goto(
+            get_category_url_by_key(base_url, CATEGORY_PATH)
+        )
+        listing.add_first_item()
+
+        buyer_page.goto(
+            get_category_url_by_key(base_url, CATEGORY_PATH)
+        )
+        listing.add_second_item()
+
+        cart.open(base_url)
+        buyer_page.wait_for_load_state("networkidle")
+
+        with allure.step("Устанавливаю количество первого товара = 2"):
+            cart.set_quantity_manually(
+                index=0,
+                quantity=2,
+            )
+
+        print()
+        print("=" * 90)
+        print("КОРЗИНА ПОДГОТОВЛЕНА")
+        print("=" * 90)
+        print("Первый товар: количество = 2")
+        print("Второй товар: количество = 1")
+
+        # ============================================================
+        # 1. ТОЛЬКО БЕЗ НДС
+        #
+        # Исходная логика старого теста.
+        # ============================================================
+
+        switch_mode(
+            ContractPriceDisplayMode.WITHOUT_VAT
+        )
+
+        with allure.step(
+            "Проверяю старую логику: строки без НДС "
+            "= «Стоимость товаров»"
+        ):
+            without_vat_lines = cart.get_item_line_totals()
+            without_vat_calculation = (
+                cart.get_calculation_snapshot()
+            )
+
+            net_total = round(
+                sum(without_vat_lines),
+                2,
+            )
+
+            print()
+            print("-" * 90)
+            print('РЕЖИМ: "Только без НДС"')
+            print("-" * 90)
+            print(f"Суммы строк без НДС: {without_vat_lines}")
+            print(
+                "Расчёт Σ net: "
+                + " + ".join(
+                    f"{value:.2f}"
+                    for value in without_vat_lines
+                )
+                + f" = {net_total:.2f} ₽"
+            )
+
+            print(
+                f'UI "Стоимость товаров": '
+                f'{without_vat_calculation["goods_price"]:.2f} ₽'
+            )
+            print(
+                f'UI "Сумма НДС": '
+                f'{without_vat_calculation["vat"]:.2f} ₽'
+            )
+            print(
+                f'UI "Итого с НДС": '
+                f'{without_vat_calculation["total"]:.2f} ₽'
+            )
+
+            print(
+                f'Проверка Стоимости товаров: '
+                f'UI {without_vat_calculation["goods_price"]:.2f} '
+                f'vs расчёт {net_total:.2f}; '
+                f'разница = '
+                f'{abs(without_vat_calculation["goods_price"] - net_total):.2f} ₽'
+            )
+
+            assert_money(
+                without_vat_calculation["goods_price"],
+                net_total,
+                "Стоимость товаров в режиме «Только без НДС»",
+            )
+
+        # ============================================================
+        # 2. БЕЗ НДС И С НДС
+        #
+        # Здесь одновременно видны обе базы — net и gross.
+        # ============================================================
+
+        switch_mode(
+            ContractPriceDisplayMode.BOTH
+        )
+
+        with allure.step(
+            "Проверяю одновременно цены без НДС и с НДС"
+        ):
+            both_net_lines = cart.get_item_line_totals()
+            both_gross_lines = (
+                cart.get_item_vat_line_totals()
+            )
+            both_calculation = (
+                cart.get_calculation_snapshot()
+            )
+
+            print()
+            print("-" * 90)
+            print('РЕЖИМ: "Без НДС и с НДС"')
+            print("-" * 90)
+            print(
+                f"Основные суммы строк без НДС: "
+                f"{both_net_lines}"
+            )
+            print(
+                f"Вторые суммы строк с НДС:    "
+                f"{both_gross_lines}"
+            )
+            print(
+                f"Суммы из предыдущего режима: "
+                f"{without_vat_lines}"
+            )
+
+            # Первая цена должна остаться той же,
+            # которую режим «Только без НДС» показывал ранее.
+            assert_list(
+                both_net_lines,
+                without_vat_lines,
+                "Цена без НДС",
+            )
+
+            net_total = round(
+                sum(both_net_lines),
+                2,
+            )
+            gross_total = round(
+                sum(both_gross_lines),
+                2,
+            )
+            expected_vat = round(
+                gross_total - net_total,
+                2,
+            )
+
+            print()
+            print(
+                "Расчёт Σ net: "
+                + " + ".join(
+                    f"{value:.2f}"
+                    for value in both_net_lines
+                )
+                + f" = {net_total:.2f} ₽"
+            )
+            print(
+                "Расчёт Σ gross: "
+                + " + ".join(
+                    f"{value:.2f}"
+                    for value in both_gross_lines
+                )
+                + f" = {gross_total:.2f} ₽"
+            )
+            print(
+                f"Расчёт НДС: "
+                f"{gross_total:.2f} - {net_total:.2f} "
+                f"= {expected_vat:.2f} ₽"
+            )
+
+            print()
+            print("ПРАВЫЙ БЛОК:")
+            print(
+                f'  Стоимость товаров = '
+                f'{both_calculation["goods_price"]:.2f} ₽'
+            )
+            print(
+                f'  Сумма НДС         = '
+                f'{both_calculation["vat"]:.2f} ₽'
+            )
+            print(
+                f'  Итого с НДС       = '
+                f'{both_calculation["total"]:.2f} ₽'
+            )
+
+            print()
+            print(
+                f'Стоимость товаров: '
+                f'UI {both_calculation["goods_price"]:.2f} '
+                f'vs расчёт {net_total:.2f}; '
+                f'разница = '
+                f'{abs(both_calculation["goods_price"] - net_total):.2f} ₽'
+            )
+            print(
+                f'НДС: '
+                f'UI {both_calculation["vat"]:.2f} '
+                f'vs расчёт {expected_vat:.2f}; '
+                f'разница = '
+                f'{abs(both_calculation["vat"] - expected_vat):.2f} ₽'
+            )
+            print(
+                f'Итого с НДС: '
+                f'UI {both_calculation["total"]:.2f} '
+                f'vs расчёт {gross_total:.2f}; '
+                f'разница = '
+                f'{abs(both_calculation["total"] - gross_total):.2f} ₽'
+            )
+
+            assert_money(
+                both_calculation["goods_price"],
+                net_total,
+                "Стоимость товаров",
+            )
+
+            assert_money(
+                both_calculation["vat"],
+                expected_vat,
+                "Сумма НДС",
+            )
+
+            assert_money(
+                both_calculation["total"],
+                gross_total,
+                "Итого с НДС",
+            )
+
+        # ============================================================
+        # Теперь, когда знаем gross из режима BOTH,
+        # полностью проверяем первый режим.
+        # ============================================================
+
+        with allure.step(
+            "Проверяю итоговый блок режима «Только без НДС»"
+        ):
+            print()
+            print("-" * 90)
+            print(
+                'ДОПОЛНИТЕЛЬНАЯ ПРОВЕРКА '
+                'РЕЖИМА "Только без НДС"'
+            )
+            print("-" * 90)
+
+            print(
+                f'Стоимость товаров: '
+                f'UI {without_vat_calculation["goods_price"]:.2f} '
+                f'vs ожидается {net_total:.2f} ₽'
+            )
+            print(
+                f'НДС: '
+                f'UI {without_vat_calculation["vat"]:.2f} '
+                f'vs ожидается {expected_vat:.2f} ₽'
+            )
+            print(
+                f'Итого: '
+                f'UI {without_vat_calculation["total"]:.2f} '
+                f'vs ожидается {gross_total:.2f} ₽'
+            )
+
+            assert_money(
+                without_vat_calculation["goods_price"],
+                net_total,
+                "Стоимость товаров",
+            )
+
+            assert_money(
+                without_vat_calculation["vat"],
+                expected_vat,
+                "Сумма НДС",
+            )
+
+            assert_money(
+                without_vat_calculation["total"],
+                gross_total,
+                "Итого с НДС",
+            )
+
+        # ============================================================
+        # 3. С НДС
+        #
+        # В этом режиме:
+        # - строки показывают gross;
+        # - «Стоимость товаров» тоже gross;
+        # - НДС остаётся отдельной справочной суммой;
+        # - «Итого с НДС» = gross.
+        # ============================================================
+
+        switch_mode(
+            ContractPriceDisplayMode.WITH_VAT
+        )
+
+        with allure.step(
+            "Проверяю основные цены строк в режиме «С НДС»"
+        ):
+            with_vat_lines = cart.get_item_line_totals()
+            with_vat_calculation = (
+                cart.get_calculation_snapshot()
+            )
+
+            print()
+            print("-" * 90)
+            print('РЕЖИМ: "С НДС"')
+            print("-" * 90)
+            print(
+                f"Основные суммы строк с НДС: "
+                f"{with_vat_lines}"
+            )
+            print(
+                f"Gross из режима BOTH:       "
+                f"{both_gross_lines}"
+            )
+
+            print(
+                "Расчёт Σ gross по строкам: "
+                + " + ".join(
+                    f"{value:.2f}"
+                    for value in with_vat_lines
+                )
+                + f" = {sum(with_vat_lines):.2f} ₽"
+            )
+
+            print()
+            print("ПРАВЫЙ БЛОК:")
+            print(
+                f'  Стоимость товаров = '
+                f'{with_vat_calculation["goods_price"]:.2f} ₽'
+            )
+            print(
+                f'  Сумма НДС         = '
+                f'{with_vat_calculation["vat"]:.2f} ₽'
+            )
+            print(
+                f'  Итого с НДС       = '
+                f'{with_vat_calculation["total"]:.2f} ₽'
+            )
+
+            # Основная цена строки теперь должна совпадать
+            # со второй ценой режима BOTH.
+            assert_list(
+                with_vat_lines,
+                both_gross_lines,
+                "Цена с НДС",
+            )
+
+            print()
+            print(
+                f'Стоимость товаров: '
+                f'UI {with_vat_calculation["goods_price"]:.2f} '
+                f'vs gross {gross_total:.2f}; '
+                f'разница = '
+                f'{abs(with_vat_calculation["goods_price"] - gross_total):.2f} ₽'
+            )
+            print(
+                f'НДС: '
+                f'UI {with_vat_calculation["vat"]:.2f} '
+                f'vs расчёт {expected_vat:.2f}; '
+                f'разница = '
+                f'{abs(with_vat_calculation["vat"] - expected_vat):.2f} ₽'
+            )
+            print(
+                f'Итого с НДС: '
+                f'UI {with_vat_calculation["total"]:.2f} '
+                f'vs gross {gross_total:.2f}; '
+                f'разница = '
+                f'{abs(with_vat_calculation["total"] - gross_total):.2f} ₽'
+            )
+
+            assert_money(
+                with_vat_calculation["goods_price"],
+                gross_total,
+                "Стоимость товаров",
+            )
+
+            assert_money(
+                with_vat_calculation["vat"],
+                expected_vat,
+                "Сумма НДС",
+            )
+
+            assert_money(
+                with_vat_calculation["total"],
+                gross_total,
+                "Итого с НДС",
+            )
+
+        # ============================================================
+        # Финальная сверка поведения трех режимов.
+        #
+        # WITHOUT_VAT / BOTH:
+        #   goods_price = net
+        #
+        # WITH_VAT:
+        #   goods_price = gross
+        #
+        # VAT и TOTAL одинаковы во всех трех режимах.
+        # ============================================================
+
+        with allure.step(
+            "Проверяю итоговые суммы во всех трех режимах"
+        ):
+            print()
+            print("=" * 90)
+            print("СРАВНЕНИЕ ИТОГОВ ВСЕХ ТРЁХ РЕЖИМОВ")
+            print("=" * 90)
+
+            print(
+                f"Только без НДС:  "
+                f"{without_vat_calculation}"
+            )
+            print(
+                f"Без НДС и с НДС: "
+                f"{both_calculation}"
+            )
+            print(
+                f"С НДС:           "
+                f"{with_vat_calculation}"
+            )
+
+            print()
+            print("Стоимость товаров:")
+            print(
+                f"  Только без НДС  = "
+                f'{without_vat_calculation["goods_price"]:.2f} ₽ '
+                f"(net)"
+            )
+            print(
+                f"  Обе цены        = "
+                f'{both_calculation["goods_price"]:.2f} ₽ '
+                f"(net)"
+            )
+            print(
+                f"  С НДС           = "
+                f'{with_vat_calculation["goods_price"]:.2f} ₽ '
+                f"(gross)"
+            )
+
+            # В двух режимах, где основная цена без НДС,
+            # «Стоимость товаров» совпадает.
+            assert_money(
+                without_vat_calculation["goods_price"],
+                both_calculation["goods_price"],
+                "Стоимость товаров: без НДС / обе цены",
+            )
+
+            assert_money(
+                without_vat_calculation["goods_price"],
+                net_total,
+                "Стоимость товаров: только без НДС",
+            )
+
+            assert_money(
+                both_calculation["goods_price"],
+                net_total,
+                "Стоимость товаров: обе цены",
+            )
+
+            # В режиме «С НДС» поле «Стоимость товаров»
+            # содержит уже gross.
+            assert_money(
+                with_vat_calculation["goods_price"],
+                gross_total,
+                "Стоимость товаров: с НДС",
+            )
+
+            # НДС и итог должны быть одинаковыми
+            # во всех трех режимах.
+            for name in (
+                "vat",
+                "total",
+            ):
+                print()
+                print(
+                    f"{name}: "
+                    f"{without_vat_calculation[name]:.2f} / "
+                    f"{both_calculation[name]:.2f} / "
+                    f"{with_vat_calculation[name]:.2f}"
+                )
+
+                assert_money(
+                    without_vat_calculation[name],
+                    both_calculation[name],
+                    f"{name}: без НДС / обе цены",
+                )
+
+                assert_money(
+                    both_calculation[name],
+                    with_vat_calculation[name],
+                    f"{name}: обе цены / с НДС",
+                )
+
+        print()
+        print("=" * 90)
+        print("ВСЕ ТРИ РЕЖИМА ПРОШЛИ")
+        print("=" * 90)
+        print(f"Net:   {net_total:.2f} ₽")
+        print(f"НДС:   {expected_vat:.2f} ₽")
+        print(f"Gross: {gross_total:.2f} ₽")
+
+    finally:
+        # ============================================================
+        # Возвращаем тестовый аккаунт в предсказуемое состояние.
+        # ============================================================
+
+        try:
+            print()
+            print("=" * 90)
+            print("CLEANUP")
+            print("=" * 90)
+            print("Очищаю тестовую корзину")
+
+            with allure.step("Очищаю тестовую корзину"):
+                cart.clear_cart(base_url)
+
+        finally:
+            # Даже если очистка корзины упала,
+            # договор всё равно пытаемся вернуть обратно.
+            with allure.step(
+                f"Возвращаю исходный режим договора "
+                f"«{initial_mode}»"
+            ):
+                seller_page.goto(
+                    base_url + CONTRACT_PATH
+                )
+
+                print(
+                    f"Исходный режим до теста: "
+                    f"{initial_mode}"
+                )
+                print(
+                    f"Режим перед восстановлением: "
+                    f"{price_mode.get_mode()}"
+                )
+
+                if price_mode.get_mode() != initial_mode:
+                    assert price_mode.set_mode(
+                        initial_mode
+                    ), (
+                        f"Не удалось восстановить "
+                        f"режим «{initial_mode}»"
+                    )
+
+                seller_page.reload()
+
+                restored_mode = price_mode.get_mode()
+
+                print(
+                    f"Режим после восстановления и reload: "
+                    f"{restored_mode}"
+                )
+
+                assert restored_mode == initial_mode, (
+                    f"Исходный режим договора не восстановлен: "
+                    f"сейчас «{restored_mode}», "
+                    f"ожидался «{initial_mode}»"
+                )
+
+# @allure.title("Корректность расчета стоимости с НДС")
+# def test_calculation_with_vat_full(base_url, page_fixture):
+#     page = page_fixture()
+#     autorization_page = AutorizationPage(page)
+#     cart = CartPage(page)
+#     listing = ListingPage(page)
+#
+#     autorization_page.open(base_url)
+#     autorization_page.admin_buyer_authorize()
+#
+#     cart.open(base_url)
+#     cart.clear_cart(base_url)
+#
+#     page.goto(get_category_url_by_key(base_url, "/catalog/9/3059"))
+#     listing.add_first_item()
+#     page.goto(get_category_url_by_key(base_url, "/catalog/9/3059"))
+#     listing.add_second_item()
+#
+#     cart.open(base_url)
+#     time.sleep(2)
+#
+#     with allure.step("Устанавливаю количество первого товара = 2"):
+#         cart.set_quantity_manually(index=0, quantity=2)
+#         time.sleep(1)
+#
+#     with allure.step("Шаг 1: Получаю стоимость товаров и проверяю расчет"):
+#         goods_price = cart.get_calculation_goods_price()
+#         print(f"\n{'=' * 60}")
+#         print(f"goods_price (Стоимость товаров из блока калькуляции): {goods_price} ₽")
+#
+#         # Получаем цены отдельных товаров для проверки
+#         item_prices = []
+#         items_count = cart.get_cart_items_count()
+#         print(f"items_count (Количество позиций в корзине): {items_count}")
+#
+#         for i in range(items_count):
+#             item_price = cart.get_item_line_total(i)
+#             item_prices.append(item_price)
+#             print(f"item_prices[{i}] (Цена товара #{i + 1}): {item_price} ₽")
+#
+#         calculated_total = sum(item_prices)
+#         print(f"calculated_total (Сумма цен всех товаров вручную): {calculated_total} ₽")
+#
+#         assert abs(goods_price - calculated_total) < 0.1, \
+#             f"Стоимость товаров не совпадает. Ожидалось: {calculated_total}, получено: {goods_price}"
+#
+#     with allure.step("Шаг 2: Проверяю корректность расчета НДС"):
+#         vat = cart.get_calculation_vat()
+#         total = cart.get_calculation_total()
+#
+#         print(f"\n{'=' * 60}")
+#         print(f"vat (НДС из блока калькуляции): {vat} ₽")
+#         print(f"total (Итого с НДС из блока калькуляции): {total} ₽")
+#
+#         # Вычисляем фактический процент НДС
+#         actual_vat_percent = (vat / goods_price) * 100
+#         print(f"\n--- Фактический процент НДС ---")
+#         print(f"vat / goods_price × 100 = {vat} / {goods_price} × 100 = {actual_vat_percent:.2f}%")
+#
+#         # Разные варианты расчета НДС
+#         vat_20_on_top = round(goods_price * 0.2, 2)
+#         vat_22_on_top = round(goods_price * 0.22, 2)
+#         vat_extracted_from_total = round(total * 20 / 120, 2)
+#
+#         # НДС по каждому товару отдельно с округлением
+#         vat_per_item_20 = sum([round(price * 0.2, 2) for price in item_prices])
+#         vat_per_item_22 = sum([round(price * 0.22, 2) for price in item_prices])
+#
+#         print(f"\n--- Варианты расчета НДС ---")
+#         print(f"vat_20_on_top (goods_price × 0.2): {vat_20_on_top} ₽")
+#         print(f"vat_22_on_top (goods_price × 0.22): {vat_22_on_top} ₽")
+#         print(f"vat_extracted_from_total (total × 20 / 120): {vat_extracted_from_total} ₽")
+#         print(f"vat_per_item_20 (сумма НДС 20% по каждому товару): {vat_per_item_20} ₽")
+#         print(f"vat_per_item_22 (сумма НДС 22% по каждому товару): {vat_per_item_22} ₽")
+#
+#         print(f"\n--- Сравнение с фактическим НДС ({vat} ₽) ---")
+#         print(f"Разница vat - vat_20_on_top: {abs(vat - vat_20_on_top)} ₽")
+#         print(f"Разница vat - vat_22_on_top: {abs(vat - vat_22_on_top)} ₽")
+#         print(f"Разница vat - vat_extracted_from_total: {abs(vat - vat_extracted_from_total)} ₽")
+#         print(f"Разница vat - vat_per_item_20: {abs(vat - vat_per_item_20)} ₽")
+#         print(f"Разница vat - vat_per_item_22: {abs(vat - vat_per_item_22)} ₽")
+#
+#         # Определяем какой вариант используется
+#         tolerance = 1.0  # Допуск 1 рубль из-за округлений
+#
+#         if abs(vat - vat_20_on_top) < tolerance:
+#             expected_vat = vat_20_on_top
+#             vat_method = "НДС 20% от общей стоимости"
+#         elif abs(vat - vat_22_on_top) < tolerance:
+#             expected_vat = vat_22_on_top
+#             vat_method = "НДС 22% от общей стоимости"
+#         elif abs(vat - vat_extracted_from_total) < tolerance:
+#             expected_vat = vat_extracted_from_total
+#             vat_method = "НДС выделен из итого (20/120)"
+#         elif abs(vat - vat_per_item_20) < tolerance:
+#             expected_vat = vat_per_item_20
+#             vat_method = "НДС 20% по каждому товару с округлением"
+#         elif abs(vat - vat_per_item_22) < tolerance:
+#             expected_vat = vat_per_item_22
+#             vat_method = "НДС 22% по каждому товару с округлением"
+#         else:
+#             # Если ничего не подошло - просто проверяем что Итого = Стоимость + НДС
+#             expected_vat = vat
+#             vat_method = f"Нестандартный расчет (фактически ~{actual_vat_percent:.1f}%)"
+#
+#         print(f"\nИспользуемый метод: {vat_method}")
+#         print(f"expected_vat (Ожидаемый НДС): {expected_vat} ₽")
+#
+#         allure.attach(
+#             f"Фактический НДС: {vat}\n"
+#             f"Фактический процент: {actual_vat_percent:.2f}%\n"
+#             f"Метод: {vat_method}",
+#             name="Проверка НДС"
+#         )
+#
+#     with allure.step("Шаг 3: Проверяю корректность итоговой суммы с НДС"):
+#         print(f"\n{'=' * 60}")
+#         print(f"--- Проверка итоговой суммы ---")
+#
+#         expected_total = goods_price + vat
+#         print(f"goods_price + vat = {goods_price} + {vat} = {expected_total} ₽")
+#         print(f"total (фактический): {total} ₽")
+#         print(f"Разница: {abs(total - expected_total)} ₽")
+#
+#         # Главная проверка: Итого = Стоимость товаров + НДС
+#         assert abs(total - expected_total) < 0.1, \
+#             f"Итоговая сумма некорректна. Ожидалось: {expected_total}, получено: {total}"
+#
+#     with allure.step("Шаг 4: Увеличиваю количество товара в позиции №1 на 1 шт"):
+#         old_goods_price = goods_price
+#         old_vat = vat
+#         old_total = total
+#
+#         print(f"\n{'=' * 60}")
+#         print(f"--- Значения ДО увеличения количества ---")
+#         print(f"old_goods_price: {old_goods_price} ₽")
+#         print(f"old_vat: {old_vat} ₽")
+#         print(f"old_total: {old_total} ₽")
+# #TODO сменить локатор уменьшения количества
+#         cart.increase_quantity_by_button(index=0, count=1)
+#         time.sleep(2)
+#
+#     with allure.step("Проверяю, что все строчки стоимости пересчитались"):
+#         new_goods_price = cart.get_calculation_goods_price()
+#         new_vat = cart.get_calculation_vat()
+#         new_total = cart.get_calculation_total()
+#
+#         print(f"\n--- Значения ПОСЛЕ увеличения количества ---")
+#         print(f"new_goods_price: {new_goods_price} ₽")
+#         print(f"new_vat: {new_vat} ₽")
+#         print(f"new_total: {new_total} ₽")
+#
+#         print(f"\n--- Изменения ---")
+#         print(f"Стоимость: {old_goods_price} → {new_goods_price} (+{new_goods_price - old_goods_price} ₽)")
+#         print(f"НДС: {old_vat} → {new_vat} (+{new_vat - old_vat} ₽)")
+#         print(f"Итого: {old_total} → {new_total} (+{new_total - old_total} ₽)")
+#
+#         assert new_goods_price > old_goods_price, \
+#             f"Стоимость товаров не увеличилась"
+#
+#         assert new_vat > old_vat, \
+#             f"НДС не увеличился"
+#
+#         assert new_total > old_total, \
+#             f"Итоговая сумма не увеличилась"
+#
+#     with allure.step("Проверяю корректность новых расчетов"):
+#         print(f"\n{'=' * 60}")
+#         print(f"--- Проверка новых расчетов ---")
+#
+#         expected_new_total = new_goods_price + new_vat
+#         print(f"new_goods_price + new_vat = {new_goods_price} + {new_vat} = {expected_new_total} ₽")
+#         print(f"new_total (фактический): {new_total} ₽")
+#
+#         assert abs(new_total - expected_new_total) < 0.1, \
+#             f"Новая итоговая сумма некорректна. Ожидалось: {expected_new_total}, получено: {new_total}"
+#
+#         print(f"\n{'=' * 60}")
+#         print("ТЕСТ ПРОЙДЕН УСПЕШНО!")
+#         print(f"{'=' * 60}\n")
 
 
 import time

@@ -81,12 +81,12 @@ def test_contract_price_display_mode_is_saved(base_url, page_fixture, mode):
 @allure.description(
     "D3: в PersonalLimitChangeModal.tsx 0 трактуется как «пусто» (`balance ? ... : null`, "
     "`disabled={!balance}`, `min={DEFAULT_VALUE_1}`). Кнопка «Сохранить» неактивна для 0, "
-    "в существующем лимите 0 превращается в 1. Тест помечен xfail(strict): "
-    "после исправления он начнёт проходить и xfail нужно снять."
+    "в существующем лимите 0 превращается в 1. Исправлено во front-end (fix/personal-limit-zero), "
+    "на стейдже проходит с 02.12; на прод ещё не выпущено."
 )
 @pytest.mark.ai
 @pytest.mark.claude
-@pytest.mark.xfail(strict=True, reason="D3: нулевой персональный лимит нельзя сохранить через UI (решено исправить 26.11)")
+@pytest.mark.until_release("исправление D3 (front-end fix/personal-limit-zero)")
 def test_personal_limit_zero_can_be_saved(base_url, page_fixture):
     page = page_fixture()
     auth = AutorizationPage(page)
@@ -244,11 +244,11 @@ SUPPLY_NOT_FOUND_TOAST = "text=Поставка не найдена"
     "D1: клик по позиции заявки в статусе «На согласовании» показывает toast «Поставка не найдена»: "
     "фронт запрашивает GET /api/supply/{id строки}, а у заявки на согласовании поставки ещё нет → 404. "
     "Тест только читает данные: кликает по названию позиции, кнопку «Согласовать» не трогает. "
-    "Помечен xfail(strict): после исправления начнёт проходить — xfail снять."
+    "Исправлено в back-end (MR !19), на стейдже проходит с 02.12; на прод ещё не выпущено."
 )
 @pytest.mark.ai
 @pytest.mark.claude
-@pytest.mark.xfail(strict=True, reason="D1: GET /api/supply/{id} → 404 для заявки на согласовании")
+@pytest.mark.until_release("исправление D1 (back-end MR !19)")
 def test_pending_request_item_opens_without_error(base_url, page_fixture):
     page = page_fixture()
     auth = AutorizationPage(page)
@@ -342,11 +342,11 @@ def _cancel_request(page, base_url, request_id):
     "загруженному вместе с корзиной. Сценарий без инструментов разработчика: у сотрудника остаток 1 000 ₽, "
     "в корзине 5 × 148 ₽ = 740 ₽; пока корзина открыта, администратор снижает остаток до 500 ₽; сотрудник "
     "нажимает «Отправить». Ожидается отказ сервера, фактически создаётся заказ на 740 ₽. "
-    "Тест создаёт заказ только при наличии дефекта и сразу отменяет его; лимит и корзина возвращаются в finally."
+    "Тест создаёт заказ только при наличии дефекта и сразу отменяет его; лимит и корзина возвращаются в finally. "
+    "Исправлено в back-end (MR !19), на стейдже проходит с 02.12."
 )
 @pytest.mark.ai
 @pytest.mark.claude
-@pytest.mark.xfail(strict=True, reason="D4: сервер проверяет лимит без умножения на количество")
 @pytest.mark.stage_only  # создаёт заказ, если дефект есть: на проде тестовые заказы не создаём
 def test_order_over_personal_limit_is_rejected_by_server(base_url, page_fixture):
     comment = f"UI QA D4 {re.sub(r'[^0-9]', '', str(__import__('time').time()))[:10]} — не исполнять"
