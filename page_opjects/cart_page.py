@@ -1,4 +1,5 @@
 import os
+import re
 
 import time
 import allure
@@ -781,3 +782,98 @@ class CartPage:
         if not self.page.locator(self.SELECT_DROPDOWN).is_visible():
             self.open_subdivision_dropdown()
         self.select_option(subdivision_name)
+
+
+    # === Цены позиций корзины для проверки режимов НДС ===
+
+    @staticmethod
+    def _parse_money(text: str) -> float:
+        """Парсит '1 234.56 ₽' / '1 234,56 ₽' -> 1234.56."""
+        match = re.search(
+            r"-?\d[\d\s\u00a0]*[.,]?\d*",
+            text
+        )
+        if match is None:
+            raise ValueError(f"Не удалось получить сумму из текста: {text!r}")
+
+        return float(
+            match.group()
+            .replace("\u00a0", "")
+            .replace(" ", "")
+            .replace(",", ".")
+        )
+
+    @allure.step("Получаю основные суммы всех позиций корзины")
+    def get_item_line_totals(self):
+        """
+        Возвращает основные отображаемые суммы строк.
+
+        «Только без НДС»       -> суммы без НДС
+        «Без НДС и с НДС»     -> первые суммы без НДС
+        «С НДС»               -> суммы с НДС
+        """
+        return [
+            self.get_item_line_total(index)
+            for index in range(self.get_cart_items_count())
+        ]
+
+    @allure.step("Получаю сумму с НДС для позиции {index}")
+    def get_item_vat_line_total(self, index=0):
+        """
+        Для режима «Без НДС и с НДС» получает основную сумму строки с НДС.
+
+        Пример:
+            3 827.86 ₽
+            4 669.98 ₽ с НДС
+            1 913.93 ₽/шт
+            2 334.99 ₽/шт с НДС
+
+        Берём именно 4 669.98, а не цену за штуку.
+        """
+        row_text = self.page.locator(
+            self.CART_ITEM
+        ).nth(index).inner_text()
+
+        match = re.search(
+            r"(\d[\d\s\u00a0]*[.,]\d{2})\s*₽\s*с\s*НДС",
+            row_text,
+            re.IGNORECASE,
+        )
+
+        if match is None:
+            return None
+
+        return self._parse_money(match.group(1))
+
+    @allure.step("Получаю суммы с НДС всех позиций корзины")
+    def get_item_vat_line_totals(self):
+        """
+        Используется в режиме «Без НДС и с НДС».
+        Для каждой позиции должна существовать вторая цена.
+        """
+        prices = []
+
+        for index in range(self.get_cart_items_count()):
+            price = self.get_item_vat_line_total(index)
+
+            if price is None:
+                raise AssertionError(
+                    f"У позиции #{index + 1} "
+                    f"не найдена вторая цена «с НДС»"
+                )
+
+            prices.append(price)
+
+        return prices
+
+    @allure.step("Получаю итоговые суммы корзины")
+    def get_calculation_snapshot(self):
+        """
+        Возвращает три значения итогового блока корзины:
+        Стоимость товаров / НДС / Итого с НДС.
+        """
+        return {
+            "goods_price": self.get_calculation_goods_price(),
+            "vat": self.get_calculation_vat(),
+            "total": self.get_calculation_total(),
+        }
