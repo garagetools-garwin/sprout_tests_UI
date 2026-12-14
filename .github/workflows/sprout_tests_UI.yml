@@ -196,7 +196,7 @@ jobs:
           ALLURE_VERSION: '2.44.0'
         run: |
           wget -q -O /tmp/allure.tgz \
-            "https://github.com/allure-framework/allure2/releases/download/${ALLURE_VERSION}/allure-${ALLURE_VERSION}.tgz"          tar -xzf /tmp/allure.tgz -C "$RUNNER_TEMP"
+            "https://github.com/allure-framework/allure2/releases/download/${ALLURE_VERSION}/allure-${ALLURE_VERSION}.tgz"
           tar -xzf /tmp/allure.tgz -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/allure-${ALLURE_VERSION}/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/allure-${ALLURE_VERSION}/bin/allure" --version
