@@ -2,10 +2,11 @@
 UI-приёмка MR front !8 / back !10: режимы отображения цен по договору и персональные лимиты.
 
 Тесты написаны по итогам ручной приёмки 25–26.11.2026 (sprout-ui-handoff-2026-11-26.md).
-Каждый тест возвращает стенд в исходное состояние в finally: договор №6 — «С НДС»,
-временные персональные лимиты удаляются.
+Тесты режимов цен восстанавливают фактический исходный режим договора №6.
+Временные персональные лимиты удаляются.
 """
 import re
+from contextlib import contextmanager
 
 import allure
 import pytest
@@ -24,9 +25,6 @@ from page_opjects.settings_page.personal_limits_settings_page import (
 
 CONTRACT_ID = 6
 CONTRACT_GENERAL_PATH = f"/settings/contract/{CONTRACT_ID}/general"
-# Исходный режим договора №6 на стенде — к нему возвращаемся после каждого теста
-DEFAULT_MODE = ContractPriceDisplayMode.WITH_VAT
-
 # Пользователь без персонального лимита: на нём проверяем создание нулевого лимита,
 # чтобы не трогать лимиты, которыми пользуются другие тесты (+3, +b2b, основной админ)
 ZERO_LIMIT_USER_EMAIL = TEST_BUYER_EMAIL
@@ -42,6 +40,33 @@ def _open_contract_as_seller(page_fixture, base_url):
     return page, ContractPriceDisplayMode(page)
 
 
+@contextmanager
+def _restore_contract_mode(page, price_mode, base_url):
+    initial_mode = price_mode.get_mode()
+    assert initial_mode in ContractPriceDisplayMode.ALL_MODES, (
+        f"Нельзя менять договор №{CONTRACT_ID}: "
+        f"исходный режим неизвестен ({initial_mode!r})"
+    )
+    try:
+        yield initial_mode
+    finally:
+        with allure.step(
+            f"Восстанавливаю исходный режим договора №{CONTRACT_ID}: "
+            f"«{initial_mode}»"
+        ):
+            page.goto(base_url + CONTRACT_GENERAL_PATH)
+            if price_mode.get_mode() != initial_mode:
+                assert price_mode.set_mode(initial_mode), (
+                    f"Не удалось восстановить режим «{initial_mode}»"
+                )
+            page.reload()
+            restored = price_mode.get_mode()
+            assert restored == initial_mode, (
+                f"Режим договора №{CONTRACT_ID} не восстановлен: "
+                f"«{restored}», ожидался «{initial_mode}»"
+            )
+
+
 @allure.title("Продавец: режим отображения цен по договору сохраняется после перезагрузки")
 @allure.severity(allure.severity_level.NORMAL)
 @allure.tag("AI", "claude", "price-display-mode", "regression")
@@ -50,9 +75,8 @@ def _open_contract_as_seller(page_fixture, base_url):
 @pytest.mark.parametrize("mode", ContractPriceDisplayMode.ALL_MODES)
 def test_contract_price_display_mode_is_saved(base_url, page_fixture, mode):
     page, price_mode = _open_contract_as_seller(page_fixture, base_url)
-    initial_mode = price_mode.get_mode()
 
-    try:
+    with _restore_contract_mode(page, price_mode, base_url) as initial_mode:
         if initial_mode == mode:
             # Чтобы проверить именно сохранение, сначала уходим в другой режим
             other = next(m for m in ContractPriceDisplayMode.ALL_MODES if m != mode)
@@ -69,24 +93,17 @@ def test_contract_price_display_mode_is_saved(base_url, page_fixture, mode):
             page.reload()
             assert price_mode.get_mode() == mode, \
                 f"После перезагрузки режим «{price_mode.get_mode()}», ожидался «{mode}»"
-    finally:
-        with allure.step(f"Возвращаю договору режим «{DEFAULT_MODE}»"):
-            page.goto(base_url + CONTRACT_GENERAL_PATH)
-            price_mode.set_mode(DEFAULT_MODE)
 
 
 @allure.title("Персональный лимит 0 ₽ можно установить и он сохраняется как 0, а не 1 ₽ (дефект D3)")
 @allure.severity(allure.severity_level.MINOR)
 @allure.tag("AI", "claude", "personal-limits", "bug-D3")
 @allure.description(
-    "D3: в PersonalLimitChangeModal.tsx 0 трактуется как «пусто» (`balance ? ... : null`, "
-    "`disabled={!balance}`, `min={DEFAULT_VALUE_1}`). Кнопка «Сохранить» неактивна для 0, "
-    "в существующем лимите 0 превращается в 1. Исправлено во front-end (fix/personal-limit-zero), "
-    "на стейдже проходит с 02.12; на прод ещё не выпущено."
+    "Создание нового персонального лимита 0 ₽: значение сохраняется как 0. "
+    "Существующие лимиты не изменяются; тест удаляет созданный лимит."
 )
 @pytest.mark.ai
 @pytest.mark.claude
-@pytest.mark.until_release("исправление D3 (front-end fix/personal-limit-zero)")
 def test_personal_limit_zero_can_be_saved(base_url, page_fixture):
     page = page_fixture()
     auth = AutorizationPage(page)
@@ -195,7 +212,7 @@ def test_buyer_catalog_prices_follow_contract_mode(base_url, page_fixture):
         seller_page.goto(base_url + CONTRACT_GENERAL_PATH)
         assert price_mode.set_mode(mode), f"Режим «{mode}» не сохранился"
 
-    try:
+    with _restore_contract_mode(seller_page, price_mode, base_url):
         with allure.step("Режим «Только без НДС»: одна цена — без НДС"):
             switch(ContractPriceDisplayMode.WITHOUT_VAT)
             prices = _get_catalog_prices(buyer_page, base_url)
@@ -225,10 +242,7 @@ def test_buyer_catalog_prices_follow_contract_mode(base_url, page_fixture):
             expected = round(price_without_vat * (1 + VAT_RATE), 2)
             assert abs(price_with_vat - expected) <= 0.01, \
                 f"{price_without_vat} × 1,22 = {expected}, а показано {price_with_vat}"
-    finally:
-        with allure.step(f"Возвращаю договору режим «{DEFAULT_MODE}»"):
-            seller_page.goto(base_url + CONTRACT_GENERAL_PATH)
-            price_mode.set_mode(DEFAULT_MODE)
+
 
 
 # D1: заявки «На согласовании» автора +b2b (подразделение «Еще одно тестовое подразделение»).
@@ -241,14 +255,11 @@ SUPPLY_NOT_FOUND_TOAST = "text=Поставка не найдена"
 @allure.severity(allure.severity_level.MINOR)
 @allure.tag("AI", "claude", "approval", "bug-D1")
 @allure.description(
-    "D1: клик по позиции заявки в статусе «На согласовании» показывает toast «Поставка не найдена»: "
-    "фронт запрашивает GET /api/supply/{id строки}, а у заявки на согласовании поставки ещё нет → 404. "
-    "Тест только читает данные: кликает по названию позиции, кнопку «Согласовать» не трогает. "
-    "Исправлено в back-end (MR !19), на стейдже проходит с 02.12; на прод ещё не выпущено."
+    "Автор открывает позицию заявки на согласовании: API не возвращает ошибку, "
+    "уведомление об отсутствующей поставке не появляется. Заказ не изменяется."
 )
 @pytest.mark.ai
 @pytest.mark.claude
-@pytest.mark.until_release("исправление D1 (back-end MR !19)")
 def test_pending_request_item_opens_without_error(base_url, page_fixture):
     page = page_fixture()
     auth = AutorizationPage(page)
