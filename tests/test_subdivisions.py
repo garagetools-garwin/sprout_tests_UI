@@ -245,19 +245,15 @@ def test_edit_subdivision_settings(base_url, page_fixture):
 
     with allure.step("Выбираю юридическое лицо"):
         subdivisions.select_legal_entity()
-        assert page.locator("text=Подразделение успешно изменено").is_visible()
 
     with allure.step("Выбираю руководителя"):
         subdivisions.select_head()
-        assert page.locator("text=Подразделение успешно изменено").is_visible()
 
-    with allure.step("Выбираю менеджера по закупкам"):
+    with allure.step("Выбираю согласующего"):
         subdivisions.select_manager()
-        assert page.locator("text=Подразделение успешно изменено").is_visible()
 
     with allure.step("Ввожу код подразделения"):
         subdivisions.fill_code(f"TEST{random.randint(0, 999)}")
-        assert page.locator("text=Подразделение успешно изменено").is_visible()
 
 
 @allure.title("Добавление и удаление дочернего подразделения")

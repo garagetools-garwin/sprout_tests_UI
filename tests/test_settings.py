@@ -537,7 +537,7 @@ def test_open_user_delete_modal(base_url, page_fixture):
     cards = users.get_users_cards()
     cards.first.click()
     page.locator("button:has-text('Удалить')").click()
-    assert page.locator("text='Вы уверены, что хотите удалить пользователя?'").is_visible()
+    expect(page.locator(".delete-user-card").get_by_text("Удалить пользователя?", exact=True)).to_be_visible()
 
 @allure.title("Обязательность всех полей для нового пользователя")
 def test_mandatory_all_fields_for_user(base_url, page_fixture):

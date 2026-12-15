@@ -877,3 +877,26 @@ class CartPage:
             "vat": self.get_calculation_vat(),
             "total": self.get_calculation_total(),
         }
+
+    @allure.step("Открываю корзину и получаю её фактические данные из API")
+    def open_with_basket_response(self, base_url):
+        from urllib.parse import urlsplit
+
+        origin = urlsplit(base_url)
+
+        def is_basket_response(response):
+            url = urlsplit(response.url)
+            return (
+                (url.scheme, url.netloc) == (origin.scheme, origin.netloc)
+                and response.request.method == "GET"
+                and re.fullmatch(r"/api/basket/\d+/?", url.path) is not None
+            )
+
+        with self.page.expect_response(is_basket_response, timeout=30000) as result:
+            self.open(base_url)
+
+        response = result.value
+        assert response.ok, f"Не удалось загрузить корзину: HTTP {response.status}"
+        basket = response.json()
+        self.page.wait_for_load_state("networkidle")
+        return basket

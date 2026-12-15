@@ -215,17 +215,17 @@ class SubdivisionsSettingsPage:
             time.sleep(3)
             assert not self.page.locator(f"text={new_name}").first.is_visible()
 
-    LEGAL_ENTITY_LABEL = "label[for='legalId']"
-    HEAD_LABEL = "label[for='headOfDepartmentId']"
-    MANAGER_LABEL = "label[for='managerId']"
+    LEGAL_ENTITY_LABEL = "label:has-text('Юридическое лицо')"
+    HEAD_LABEL = "label:has-text('Руководитель подразделения')"
+    MANAGER_LABEL = "label:has-text('Согласующий')"
 
-    FIRST_UNSELECTED_OPTION = ".ant-select-item.ant-select-item-option[label]:not(.ant-select-item-option-selected)"
+    FIRST_UNSELECTED_OPTION = ".ant-select-item-option:not(.ant-select-item-option-selected):not(.ant-select-item-option-disabled):has(.ant-select-item-option-content:not(:empty))"
 
     # XPath для подъема к родительскому ant-row
-    ANCESTOR_ANT_ROW = "xpath=ancestor::div[contains(@class, 'ant-row')]"
+    ANCESTOR_ANT_ROW = "xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' ant-form-item ')][1]"
 
     # Селектор для клика по селекту
-    SELECT_SELECTION_ITEM = "span.ant-select-selection-item"
+    SELECT_SELECTION_ITEM = ".ant-select-selector"
 
     # Видимый дропдаун
     VISIBLE_DROPDOWN = ".ant-select-dropdown:visible"
@@ -238,9 +238,11 @@ class SubdivisionsSettingsPage:
     FIRST_UNSELECTED_HEAD = ".ant-select-item.ant-select-item-option[label]:not(.ant-select-item-option-selected)"
     FIRST_UNSELECTED_LEGAL_ENTITY = ".ant-select-item.ant-select-item-option[label][title]:not(.ant-select-item-option-selected)"
     FIRST_UNSELECTED_MANAGER_SELECT = ".ant-select-item.ant-select-item-option[label][title]:not(.ant-select-item-option-selected)"
-    SUCCESS_MESSAGE = "text=Подразделение успешно изменено"
+    SUCCESS_MESSAGE = "text=Подразделение успешно изменено."
+    LEGAL_SUCCESS_MESSAGE = "text=Юридическое лицо подразделения изменено."
+    APPROVER_SUCCESS_MESSAGE = "text=Настройки согласования сохранены."
     CHANGE_LIMIT_BUTTON = "text=Изменить лимиты"
-    REMAINING_LIMIT_VALUE = "//span[contains(text(), 'Остаток за период')]/preceding-sibling::div"
+    REMAINING_LIMIT_VALUE = "//span[contains(text(), 'Остаток общего лимита')]/preceding-sibling::div"
     TOTAL_LIMIT_VALUE = "//span[contains(text(), 'Общий лимит подразделения')]/preceding-sibling::div"
     LIMIT_FOR_ITEM_VALUE = "//span[contains(text(), 'Лимит цены на товар (включительно)')]/preceding-sibling::div"
 
@@ -260,41 +262,33 @@ class SubdivisionsSettingsPage:
         return float(limit_for_item_value.replace(" ₽", "").replace(" ", "").strip())
 
 
+    def select_unselected_option(self, label, index=0):
+        row = self.page.locator(label).locator(self.ANCESTOR_ANT_ROW)
+        row.locator(self.SELECT_SELECTION_ITEM).click()
+        option = self.page.locator(self.VISIBLE_DROPDOWN).locator(self.FIRST_UNSELECTED_OPTION).nth(index)
+        option.wait_for(state="visible", timeout=10000)
+        print(f"Выбираю: {option.inner_text()}")
+        option.click()
+
     @allure.step("Выбираю юридическое лицо")
     def select_legal_entity(self, index=0):
-        # Находим label, поднимаемся к родительскому ant-row, затем кликаем по span.ant-select-selection-item
-        legal_row = self.page.locator(self.LEGAL_ENTITY_LABEL).locator(self.ANCESTOR_ANT_ROW)
-        legal_row.locator(self.SELECT_SELECTION_ITEM).click()
-        # Выбираем невыбранный элемент
-        self.page.locator(self.FIRST_UNSELECTED_OPTION).nth(index).click()
-        # Ждем закрытия дропдауна
-        self.page.wait_for_selector(self.SUCCESS_MESSAGE, state="visible", timeout=10000)
+        self.select_unselected_option(self.LEGAL_ENTITY_LABEL, index)
+        expect(self.page.locator(self.LEGAL_SUCCESS_MESSAGE)).to_be_visible(timeout=10000)
 
     @allure.step("Выбираю руководителя подразделения")
     def select_head(self, index=0):
-        head_row = self.page.locator(self.HEAD_LABEL).locator(self.ANCESTOR_ANT_ROW)
-        head_row.locator(self.SELECT_SELECTION_ITEM).click()
+        self.select_unselected_option(self.HEAD_LABEL, index)
+        expect(self.page.locator(self.SUCCESS_MESSAGE)).to_be_visible(timeout=10000)
 
-        # Ждем появления дропдауна и кликаем по опции внутри него
-        dropdown = self.page.locator(self.VISIBLE_DROPDOWN)
-        option = dropdown.locator(self.FIRST_UNSELECTED_OPTION).nth(index)
-        option.wait_for(state="visible", timeout=3000)
-        option.click()
-
-    @allure.step("Выбираю менеджера по закупкам")
+    @allure.step("Выбираю согласующего")
     def select_manager(self, index=0):
-        manager_row = self.page.locator(self.MANAGER_LABEL).locator(self.ANCESTOR_ANT_ROW)
-        manager_row.locator(self.SELECT_SELECTION_ITEM).click()
-
-        # Ждем появления дропдауна и кликаем по опции внутри него
-        dropdown = self.page.locator(self.VISIBLE_DROPDOWN)
-        option = dropdown.locator(self.FIRST_UNSELECTED_OPTION).nth(index)
-        option.wait_for(state="visible", timeout=3000)
-        option.click()
+        self.select_unselected_option(self.MANAGER_LABEL, index)
+        expect(self.page.locator(self.APPROVER_SUCCESS_MESSAGE)).to_be_visible(timeout=10000)
 
     @allure.step("Ввожу код подразделения: {code}")
     def fill_code(self, code):
         self.page.locator(self.CODE_INPUT).fill(code)
+        expect(self.page.locator(self.SUCCESS_MESSAGE)).to_be_visible(timeout=10000)
 
     @allure.step("Нажимаю Дочернее подразделение")
     def click_add_child_subdivision(self):

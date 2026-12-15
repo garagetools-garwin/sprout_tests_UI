@@ -165,10 +165,10 @@ class UserModal:
     PATRONYMIC_TIP = 'input#patronymic'
     SEND_INVITE_BUTTON = "button:has-text('Отправить приглашение')"
     SAVE_BUTTON = "button:has-text('Сохранить')"
-    MAIN_ROLE_BUTTON = ".user-card-role-selector"
-    USER_CARD_ROLES_BLOCK = "div:has(> .user-role-chip)"
+    MAIN_ROLE_BUTTON = ".user-card .user-card-role-selector:has-text('Назначить роль')"
+    USER_CARD_ROLES_BLOCK = ".user-card div:has(> .user-role-chip)"
 
-    ALL_CHECKBOX = "input[type='checkbox']"
+    ALL_CHECKBOX = ".custom-dropdown:visible label:has-text('Все права') input[type='checkbox']"
     MANAGER_LINK = "a[href='/request-list/manager']"
     WORKSPACE_LIST_LINK = "a[href='/workspace-list']"
     HEAD_ROLE_LABEL = "label:has-text('Руководитель подразделения')"
@@ -263,13 +263,15 @@ class UserModal:
     @allure.step("Перехожу в подразделение и раскрываю поиск по 'Руководитель подразделения'")
     def open_head_role_selector(self):
         # Если есть кнопка очистки (ant-select-clear), кликаем по ней
-        inp = self.page.locator(self.HEAD_ROLE_LABEL)
+        inp = self.page.locator(self.HEAD_ROLE_LABEL).locator(
+            "xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' ant-form-item ')][1]"
+        )
         inp.hover()
-        clear_btn = self.page.locator('span.ant-select-clear')
+        clear_btn = inp.locator('span.ant-select-clear')
         if clear_btn.count() > 0 and clear_btn.is_visible():
             clear_btn.hover()
             clear_btn.click()
-        inp = inp.locator("xpath=../../..").locator(self.HEAD_ROLE_INPUT)
+        inp = inp.locator(".ant-select-selector")
         inp.click()
 
     @allure.step("Перехожу по ссылке {url}")
