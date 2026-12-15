@@ -118,7 +118,7 @@ jobs:
           PYTEST_ARGS: ${{ inputs.pytest_args }}
         run: |
           # pytest --reruns 2 --reruns-delay 3 --alluredir=allure-results --tb=short -v
-          pytest --reruns 1 --reruns-delay 3 --alluredir=allure-results --tb=short -v --url "$TARGET_URL" $PYTEST_ARGS
+          pytest --reruns 1 --reruns-delay 3 --alluredir=allure-results --tb=short -v --url "$TARGET_URL" $PYTEST_ARGS --no-proxy
 
       - name: Показать содержимое auth_states после тестов
         if: always()
