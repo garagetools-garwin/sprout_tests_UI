@@ -878,6 +878,10 @@ class CartPage:
             "total": self.get_calculation_total(),
         }
 
+  # === Остаток лимита во всех режимах отображения цен ===
+
+    LIMIT_ORDER_AMOUNT_LOCATOR = ".basket-progress span:has-text('сумма заказа')"
+
     @allure.step("Открываю корзину и получаю её фактические данные из API")
     def open_with_basket_response(self, base_url):
         from urllib.parse import urlsplit
@@ -900,3 +904,14 @@ class CartPage:
         basket = response.json()
         self.page.wait_for_load_state("networkidle")
         return basket
+
+    @allure.step("Получаю лимит, сумму заказа и остаток из блока доступных средств")
+    def get_purchase_limit_snapshot(self):
+        order_amount = self.page.locator(self.LIMIT_ORDER_AMOUNT_LOCATOR)
+        order_amount.wait_for(state="visible", timeout=10000)
+
+        return {
+            "limit_total": self.get_limit_total(),
+            "order_amount": self._parse_money(order_amount.inner_text()),
+            "remaining": self.get_limit_remaining(),
+        }
