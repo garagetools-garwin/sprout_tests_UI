@@ -1,6 +1,6 @@
-# test_cart.py
 import random
 import time
+from decimal import Decimal, ROUND_HALF_UP
 from importlib import reload
 
 import allure
@@ -11,6 +11,7 @@ from conftest import get_category_url_by_key
 from page_opjects.autorization_page import AutorizationPage
 from page_opjects.cart_page import CartPage
 from page_opjects.listing_page import ListingPage
+from page_opjects.price_expectations import money
 from page_opjects.settings_page.subdivisions_page.subdivisions_settings_page import SubdivisionsSettingsPage
 
 """Тесты страницы Корзина"""
@@ -532,60 +533,281 @@ def test_clear_cart_via_menu(base_url, page_fixture):
 """Блок калькуляции"""
 
 
-
-@allure.title("Проверка отображения доступных средств для закупки")
+@allure.title("Проверка отображения доступных средств для закупки во всех режимах цен")
+@allure.tag("AI", "Codex", "price-display-mode", "limits")
+@pytest.mark.ai
+@pytest.mark.claude
 def test_display_available_purchase_limit(base_url, page_fixture):
+    CONTRACT_ID = 6
+    CONTRACT_PATH = f"/settings/contract/{CONTRACT_ID}/general"
+    CATEGORY_PATH = "/catalog/9/3707"
+    KOPECK = Decimal("0.01")
 
-    page = page_fixture()
-    autorization_page = AutorizationPage(page)
-    cart = CartPage(page)
-    listing = ListingPage(page)
+    buyer_page = page_fixture()
+    buyer_auth = AutorizationPage(buyer_page)
+    cart = CartPage(buyer_page)
+    listing = ListingPage(buyer_page)
 
-    autorization_page.open(base_url)
-    autorization_page.admin_buyer_authorize()
-    time.sleep(5)
+    seller_page = page_fixture()
+    seller_auth = AutorizationPage(seller_page)
+    price_mode = ContractPriceDisplayMode(seller_page)
 
-    cart.open(base_url)
-    cart.clear_cart(base_url)
+    def rubles(value):
+        return money(value).quantize(KOPECK, rounding=ROUND_HALF_UP)
 
-    with allure.step("Добавляю в корзину"):
-        page.goto(get_category_url_by_key(base_url, "/catalog/9/3707"))
-        listing.add_expensive_item_to_cart(min_price=350)
-        cart.open(base_url)
-        time.sleep(2)
-
-    with allure.step("Получаю начальный лимит подразделения"):
-
-        current = cart.get_selected_subdivision()
-        if current != cart.TEST_SUBDIVISION_HIGH_LIMIT:
-            cart.select_subdivision(cart.TEST_SUBDIVISION_HIGH_LIMIT)
-            time.sleep(1)
-
-        initial_limit = cart.get_limit_total()
-        print(initial_limit)
-        allure.attach(f"Начальный лимит: {initial_limit} ₽", name="Начальный лимит")
-
-    with allure.step("Получаю стоимость добавленного товара"):
-        goods_price = cart.get_calculation_goods_price()
-        print(goods_price)
-        allure.attach(f"Стоимость товара: {goods_price} ₽", name="Стоимость товара")
-
-    with allure.step("Проверяю, что в блоке лимита отображается общая сумма лимита"):
-        displayed_limit = cart.get_limit_total()
-        print(displayed_limit)
-        assert displayed_limit == initial_limit, \
-            f"Общий лимит отображается некорректно. Ожидалось: {initial_limit}, получено: {displayed_limit}"
-
-    with allure.step("Проверяю, что оставшаяся сумма лимита рассчитана корректно"):
-        remaining_limit = cart.get_limit_remaining()
-        expected_remaining = initial_limit - goods_price
-        print(expected_remaining)
-        assert abs(remaining_limit - expected_remaining) < 0.1, \
-            f"Оставшийся лимит некорректен. Ожидалось: {expected_remaining}, получено: {remaining_limit}"
-        allure.attach(
-            f"Расчет: {initial_limit} - {goods_price} = {expected_remaining}\nОтображается: {remaining_limit}",
-            name="Проверка оставшегося лимита"
+    def assert_money(actual, expected, name):
+        actual = rubles(actual)
+        expected = rubles(expected)
+        print(f"{name}: получено {actual:.2f} ₽; ожидалось {expected:.2f} ₽; "
+              f"разница {abs(actual - expected):.2f} ₽")
+        assert actual == expected, (
+            f"{name}: ожидалось {expected:.2f} ₽, получено {actual:.2f} ₽"
         )
+
+    def switch_mode(mode):
+        print("\n" + "=" * 90)
+        print(f'ПЕРЕКЛЮЧЕНИЕ РЕЖИМА -> "{mode}"')
+        print("=" * 90)
+
+        with allure.step(f"Переключаю договор в режим «{mode}»"):
+            seller_page.goto(base_url + CONTRACT_PATH)
+            assert price_mode.set_mode(mode), f"Не удалось установить режим «{mode}»"
+            seller_page.reload()
+            actual_mode = price_mode.get_mode()
+            print(f"Запрошенный режим: {mode}")
+            print(f"Фактический режим после reload: {actual_mode}")
+            assert actual_mode == mode, (
+                f"После reload установлен «{actual_mode}», ожидался «{mode}»"
+            )
+
+        # Перечитываем именно ту же корзину после сохранения договора.
+        return cart.open_with_basket_response(base_url)
+
+    buyer_auth.open(base_url)
+    buyer_auth.admin_buyer_authorize()
+    seller_auth.open(base_url)
+    seller_auth.admin_seller_authorize()
+
+    seller_page.goto(base_url + CONTRACT_PATH)
+    initial_mode = price_mode.get_mode()
+    print(f"\nИсходный режим договора №{CONTRACT_ID}: {initial_mode}")
+    assert initial_mode in ContractPriceDisplayMode.ALL_MODES, (
+        f"Неизвестный исходный режим договора: {initial_mode!r}"
+    )
+
+    initial_subdivision = None
+    initial_basket = None
+    initial_limit = None
+    results = {}
+
+    try:
+        with allure.step("Подготавливаю одну корзину с товаром и выбираю подразделение с лимитом"):
+            cart.clear_cart(base_url)
+            buyer_page.goto(get_category_url_by_key(base_url, CATEGORY_PATH))
+            listing.add_expensive_item_to_cart(min_price=350)
+            cart.open(base_url)
+            buyer_page.wait_for_load_state("networkidle")
+
+            assert cart.get_cart_items_count() == 1, "В корзине должен быть ровно один товар"
+            initial_subdivision = cart.get_selected_subdivision()
+            if initial_subdivision != cart.TEST_SUBDIVISION_HIGH_LIMIT:
+                cart.select_subdivision(cart.TEST_SUBDIVISION_HIGH_LIMIT)
+            print(f"Исходное подразделение: {initial_subdivision}")
+            print(f"Подразделение для проверки: {cart.TEST_SUBDIVISION_HIGH_LIMIT}")
+
+        # Одинаковые товар, количество и лимит; меняется только отображение цен.
+        for mode, api_mode in (
+            (ContractPriceDisplayMode.WITHOUT_VAT, "without_vat"),
+            (ContractPriceDisplayMode.BOTH, "both"),
+            (ContractPriceDisplayMode.WITH_VAT, "with_vat"),
+        ):
+            with allure.step(f"Проверяю доступные средства в режиме «{mode}»"):
+                basket = switch_mode(mode)
+                assert cart.get_selected_subdivision() == cart.TEST_SUBDIVISION_HIGH_LIMIT, (
+                    "После переключения режима изменилось подразделение корзины"
+                )
+                assert len(basket["goods"]) == 1 and cart.get_cart_items_count() == 1, (
+                    "В API и интерфейсе должен быть ровно один товар"
+                )
+                good = basket["goods"][0]
+                assert good.get("priceDisplayMode") == api_mode, (
+                    f"API корзины: ожидался режим {api_mode}, получен {good.get('priceDisplayMode')}"
+                )
+                assert cart.is_item_checkbox_checked(0), "Товар не включён в заказ"
+                quantity = int(good["count"])
+                assert quantity > 0 and cart.get_calculation_quantity() == quantity, (
+                    f"Количество выбранного товара не соответствует API: {quantity}"
+                )
+
+                net = rubles(money(good["price"]) * quantity)
+                gross = rubles(money(good["priceWithTaxes"]) * quantity)
+                vat = gross - net
+                assert vat > 0, "Для проверки трёх различных режимов нужен товар с ненулевым НДС"
+                assert basket.get("availableLimit") is not None, "В API корзины нет доступного лимита"
+                available_limit = rubles(basket["availableLimit"])
+                expected_remaining = available_limit - net
+                assert expected_remaining >= 0, "Для проверки остатка нужен товар, не превышающий лимит"
+
+                identity = (basket["id"], basket["subdivisionId"], good["goodId"], quantity, net, gross)
+                if initial_basket is None:
+                    initial_basket = identity
+                    initial_limit = available_limit
+                else:
+                    assert identity == initial_basket, (
+                        f"При смене режима изменились корзина, подразделение, товар, количество или цены: "
+                        f"{initial_basket} -> {identity}"
+                    )
+                    assert_money(available_limit, initial_limit, "Доступный лимит в API не изменился")
+
+                calculation = cart.get_calculation_snapshot()
+                limits = cart.get_purchase_limit_snapshot()
+                main_lines = cart.get_item_line_totals()
+                expected_display_price = gross if mode == ContractPriceDisplayMode.WITH_VAT else net
+                vat_lines = cart.get_item_vat_line_totals() if mode == ContractPriceDisplayMode.BOTH else []
+
+                diagnostics = (
+                    f"Режим: {mode} (API: {api_mode})\n"
+                    f"Товар ID: {good['goodId']}; количество: {quantity}\n"
+                    f"Цена без НДС за ед.: {money(good['price']):.2f} ₽\n"
+                    f"Цена с НДС за ед.: {money(good['priceWithTaxes']):.2f} ₽\n"
+                    f"Сумма без НДС: {money(good['price']):.2f} × {quantity} = {net:.2f} ₽\n"
+                    f"Сумма с НДС: {money(good['priceWithTaxes']):.2f} × {quantity} = {gross:.2f} ₽\n"
+                    f"НДС: {gross:.2f} − {net:.2f} = {vat:.2f} ₽\n"
+                    f"Цены строк UI: {main_lines}; вторые цены с НДС: {vat_lines}\n"
+                    f"Правый блок UI: стоимость товаров {calculation['goods_price']:.2f} ₽; "
+                    f"НДС {calculation['vat']:.2f} ₽; итого {calculation['total']:.2f} ₽\n"
+                    f"Доступный лимит API: {available_limit:.2f} ₽\n"
+                    f"Лимит на закупку UI: {limits['limit_total']:.2f} ₽\n"
+                    f"Сумма заказа в блоке доступных средств UI: {limits['order_amount']:.2f} ₽\n"
+                    f"Расчёт остатка: {available_limit:.2f} − {net:.2f} = {expected_remaining:.2f} ₽\n"
+                    f"Фактический остаток UI: {limits['remaining']:.2f} ₽"
+                )
+                print("\n" + "-" * 90)
+                print(diagnostics)
+                print("-" * 90)
+                allure.attach(diagnostics, name=f"Расчёт остатка лимита — {mode}",
+                              attachment_type=allure.attachment_type.TEXT)
+
+                # Проверяем, что реально отображён нужный режим, а не старая цена.
+                assert len(main_lines) == 1, "Не найдена единственная строка товара"
+                assert_money(main_lines[0], expected_display_price, "Основная сумма строки")
+                if mode == ContractPriceDisplayMode.BOTH:
+                    assert len(vat_lines) == 1, "Не найдена вторая цена с НДС"
+                    assert_money(vat_lines[0], gross, "Вторая сумма строки с НДС")
+                assert_money(calculation["goods_price"], expected_display_price, "Стоимость товаров")
+                # Полные проверки правого блока выполняет test_calculation_with_vat_full.
+                # Здесь НДС/итого выводим для диагностики: в них может учитываться доставка.
+
+                # Лимиты всегда расходуются БЕЗ НДС, независимо от режима договора.
+                assert_money(limits["limit_total"], available_limit, "Лимит на закупку")
+                assert_money(limits["order_amount"], net, "Сумма заказа для списания лимита")
+                assert_money(limits["remaining"], expected_remaining, "Оставшийся лимит")
+                results[mode] = limits
+
+        with allure.step("Сравниваю остатки во всех трёх режимах"):
+            reference = results[ContractPriceDisplayMode.WITHOUT_VAT]
+            print("\n" + "=" * 90)
+            print("СРАВНЕНИЕ ОСТАТКОВ ВО ВСЕХ ТРЁХ РЕЖИМАХ")
+            summary = []
+            for mode, limits in results.items():
+                line = (f"{mode}: лимит {limits['limit_total']:.2f} ₽; "
+                        f"списание {limits['order_amount']:.2f} ₽; остаток {limits['remaining']:.2f} ₽")
+                print(line)
+                summary.append(line)
+                for field in ("limit_total", "order_amount", "remaining"):
+                    assert_money(limits[field], reference[field], f"{mode}: {field}")
+            allure.attach("\n".join(summary), name="Сравнение остатков во всех режимах",
+                          attachment_type=allure.attachment_type.TEXT)
+            print("ВСЕ ТРИ РЕЖИМА ПРОШЛИ")
+            print("=" * 90)
+
+    finally:
+        # Даже при падении проверки или очистки восстанавливаем исходный режим.
+        try:
+            try:
+                if initial_subdivision is not None:
+                    with allure.step(f"Возвращаю исходное подразделение «{initial_subdivision}»"):
+                        cart.open(base_url)
+                        if cart.get_selected_subdivision() != initial_subdivision:
+                            cart.select_subdivision(initial_subdivision)
+                        cart.open(base_url)
+                        assert cart.get_selected_subdivision() == initial_subdivision, (
+                            "Исходное подразделение не восстановлено"
+                        )
+                        print(f"Подразделение восстановлено: {initial_subdivision}")
+            finally:
+                with allure.step("Очищаю тестовую корзину"):
+                    print("\nCLEANUP: очищаю тестовую корзину")
+                    cart.clear_cart(base_url)
+        finally:
+            with allure.step(f"Возвращаю исходный режим договора «{initial_mode}»"):
+                seller_page.goto(base_url + CONTRACT_PATH)
+                current_mode = price_mode.get_mode()
+                print(f"Режим перед восстановлением: {current_mode}")
+                if current_mode != initial_mode:
+                    assert price_mode.set_mode(initial_mode), f"Не удалось восстановить «{initial_mode}»"
+                seller_page.reload()
+                restored_mode = price_mode.get_mode()
+                print(f"Режим после восстановления и reload: {restored_mode}")
+                assert restored_mode == initial_mode, (
+                    f"Режим договора не восстановлен: «{restored_mode}», ожидался «{initial_mode}»"
+                )
+
+
+
+# @allure.title("Проверка отображения доступных средств для закупки")
+# def test_display_available_purchase_limit(base_url, page_fixture):
+#
+#     page = page_fixture()
+#     autorization_page = AutorizationPage(page)
+#     cart = CartPage(page)
+#     listing = ListingPage(page)
+#
+#     autorization_page.open(base_url)
+#     autorization_page.admin_buyer_authorize()
+#     time.sleep(5)
+#
+#     cart.open(base_url)
+#     cart.clear_cart(base_url)
+#
+#     with allure.step("Добавляю в корзину"):
+#         page.goto(get_category_url_by_key(base_url, "/catalog/9/3707"))
+#         listing.add_expensive_item_to_cart(min_price=350)
+#         cart.open(base_url)
+#         time.sleep(2)
+#
+#     with allure.step("Получаю начальный лимит подразделения"):
+#
+#         current = cart.get_selected_subdivision()
+#         if current != cart.TEST_SUBDIVISION_HIGH_LIMIT:
+#             cart.select_subdivision(cart.TEST_SUBDIVISION_HIGH_LIMIT)
+#             time.sleep(1)
+#
+#         initial_limit = cart.get_limit_total()
+#         print(initial_limit)
+#         allure.attach(f"Начальный лимит: {initial_limit} ₽", name="Начальный лимит")
+#
+#     with allure.step("Получаю стоимость добавленного товара"):
+#         goods_price = cart.get_calculation_goods_price()
+#         print(goods_price)
+#         allure.attach(f"Стоимость товара: {goods_price} ₽", name="Стоимость товара")
+#
+#     with allure.step("Проверяю, что в блоке лимита отображается общая сумма лимита"):
+#         displayed_limit = cart.get_limit_total()
+#         print(displayed_limit)
+#         assert displayed_limit == initial_limit, \
+#             f"Общий лимит отображается некорректно. Ожидалось: {initial_limit}, получено: {displayed_limit}"
+#
+#     with allure.step("Проверяю, что оставшаяся сумма лимита рассчитана корректно"):
+#         remaining_limit = cart.get_limit_remaining()
+#         expected_remaining = initial_limit - goods_price
+#         print(expected_remaining)
+#         assert abs(remaining_limit - expected_remaining) < 0.1, \
+#             f"Оставшийся лимит некорректен. Ожидалось: {expected_remaining}, получено: {remaining_limit}"
+#         allure.attach(
+#             f"Расчет: {initial_limit} - {goods_price} = {expected_remaining}\nОтображается: {remaining_limit}",
+#             name="Проверка оставшегося лимита"
+#         )
 
 
 
