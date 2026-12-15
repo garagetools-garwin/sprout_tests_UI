@@ -220,7 +220,7 @@ class SubdivisionsSettingsPage:
     HEAD_LABEL = "label:has-text('Руководитель подразделения')"
     MANAGER_LABEL = "label:has-text('Согласующий')"
 
-    FIRST_UNSELECTED_OPTION = ".ant-select-item-option:not(.ant-select-item-option-selected):not(.ant-select-item-option-disabled)"
+    FIRST_UNSELECTED_OPTION = ".ant-select-item-option:not(.ant-select-item-option-selected):not(.ant-select-item-option-disabled):visible"
 
     # XPath для подъема к родительскому ant-row
     ANCESTOR_ANT_ROW = "xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' ant-form-item ')][1]"
@@ -264,12 +264,38 @@ class SubdivisionsSettingsPage:
 
 
     def select_unselected_option(self, label, index=0):
+        self.page.wait_for_load_state("networkidle")
         row = self.page.locator(label).locator(self.ANCESTOR_ANT_ROW)
         row.locator(self.SELECT_SELECTION_ITEM).click()
-        option = self.page.locator(self.VISIBLE_DROPDOWN).locator(self.FIRST_UNSELECTED_OPTION).filter(has_text=re.compile(r"\S")).nth(index)
-        option.wait_for(state="visible", timeout=10000)
-        print(f"Выбираю: {option.inner_text()}")
-        option.click()
+        dropdown = self.page.locator(self.VISIBLE_DROPDOWN)
+        options = dropdown.locator(self.FIRST_UNSELECTED_OPTION)
+        options.first.wait_for(state="visible", timeout=10000)
+        # Пропускаю разделители SelectWithSearch, у которых нет значения/подписи.
+        valid = []
+        for option in options.all():
+            label_text = (option.get_attribute("label") or "").strip()
+            title = (option.get_attribute("title") or "").strip()
+            text = option.inner_text().strip()
+            print(f"Кандидат: label={bool(label_text)}, title={bool(title)}, видимый текст={bool(text)}")
+            if text:
+                valid.append(option)
+        assert len(valid) > index, f"Для {label} нет непустого невыбранного варианта"
+        option = valid[index]
+        print(f"Выбираю непустой вариант #{index + 1}")
+        if label == self.LEGAL_ENTITY_LABEL:
+            with self.page.expect_response(
+                lambda response: response.request.method == "PATCH"
+                and "/api/subdivision/" in response.url and response.url.endswith("/legal"),
+                timeout=10000,
+            ) as result:
+                option.click()
+            response = result.value
+            print(f"PATCH legal: HTTP {response.status}; payload={response.request.post_data_json}")
+            if not response.ok:
+                print(f"Ответ API: {response.text()}")
+            assert response.ok, f"Сохранение юридического лица: HTTP {response.status}"
+        else:
+            option.click()
 
     @allure.step("Выбираю юридическое лицо")
     def select_legal_entity(self, index=0):
