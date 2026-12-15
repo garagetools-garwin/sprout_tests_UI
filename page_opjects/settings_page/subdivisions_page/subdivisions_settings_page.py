@@ -215,19 +215,23 @@ class SubdivisionsSettingsPage:
             time.sleep(3)
             assert not self.page.locator(f"text={new_name}").first.is_visible()
 
-    LEGAL_ENTITY_LABEL = "label[for='legalId']"
-    HEAD_LABEL = "label[for='headOfDepartmentId']"
-    MANAGER_LABEL = "label[for='managerId']"
+    LEGAL_ENTITY_LABEL = "label:has-text('Юридическое лицо')"
+    HEAD_LABEL = "label:has-text('Руководитель подразделения')"
+    MANAGER_LABEL = "label:has-text('Согласующий')"
 
-    FIRST_UNSELECTED_OPTION = ".ant-select-item.ant-select-item-option[label]:not(.ant-select-item-option-selected)"
+    FIRST_UNSELECTED_OPTION = (
+        ".ant-select-item-option[label]"
+        ":not([label=''])"
+        ":not(.ant-select-item-option-selected)"
+        ":not(.ant-select-item-option-disabled):visible"
+    )
 
-    # XPath для подъема к родительскому ant-row
-    ANCESTOR_ANT_ROW = "xpath=ancestor::div[contains(@class, 'ant-row')]"
+    ANCESTOR_ANT_ROW = (
+        "xpath=ancestor::div[contains(concat(' ', "
+        "normalize-space(@class), ' '), ' ant-form-item ')][1]"
+    )
 
-    # Селектор для клика по селекту
-    SELECT_SELECTION_ITEM = "span.ant-select-selection-item"
-
-    # Видимый дропдаун
+    SELECT_SELECTION_ITEM = ".ant-select-selector"
     VISIBLE_DROPDOWN = ".ant-select-dropdown:visible"
 
     CODE_INPUT = "input#code"
@@ -238,11 +242,13 @@ class SubdivisionsSettingsPage:
     FIRST_UNSELECTED_HEAD = ".ant-select-item.ant-select-item-option[label]:not(.ant-select-item-option-selected)"
     FIRST_UNSELECTED_LEGAL_ENTITY = ".ant-select-item.ant-select-item-option[label][title]:not(.ant-select-item-option-selected)"
     FIRST_UNSELECTED_MANAGER_SELECT = ".ant-select-item.ant-select-item-option[label][title]:not(.ant-select-item-option-selected)"
-    SUCCESS_MESSAGE = "text=Подразделение успешно изменено"
+    SUCCESS_MESSAGE = "text=Подразделение успешно изменено."
     CHANGE_LIMIT_BUTTON = "text=Изменить лимиты"
-    REMAINING_LIMIT_VALUE = "//span[contains(text(), 'Остаток за период')]/preceding-sibling::div"
+    REMAINING_LIMIT_VALUE = "//span[contains(text(), 'Остаток общего лимита')]/preceding-sibling::div"
     TOTAL_LIMIT_VALUE = "//span[contains(text(), 'Общий лимит подразделения')]/preceding-sibling::div"
     LIMIT_FOR_ITEM_VALUE = "//span[contains(text(), 'Лимит цены на товар (включительно)')]/preceding-sibling::div"
+    LEGAL_SUCCESS_MESSAGE = "text=Юридическое лицо подразделения изменено."
+    APPROVER_SUCCESS_MESSAGE = "text=Настройки согласования сохранены."
 
     @allure.step("Запоминаю значение остатка лимита текущего подразделения")
     def get_remaining_limit_value(self):
@@ -259,42 +265,48 @@ class SubdivisionsSettingsPage:
         limit_for_item_value = self.page.locator(self.LIMIT_FOR_ITEM_VALUE).inner_text()
         return float(limit_for_item_value.replace(" ₽", "").replace(" ", "").strip())
 
+    def select_unselected_option(self, label, index=0):
+        self.page.wait_for_load_state("networkidle")
+
+        row = self.page.locator(label).locator(self.ANCESTOR_ANT_ROW)
+        row.locator(self.SELECT_SELECTION_ITEM).click()
+
+        option = (
+            self.page.locator(self.VISIBLE_DROPDOWN)
+            .locator(self.FIRST_UNSELECTED_OPTION)
+            .nth(index)
+        )
+
+        option.wait_for(state="visible", timeout=10000)
+        print(f"Выбираю непустой вариант #{index + 1}")
+        option.click()
 
     @allure.step("Выбираю юридическое лицо")
     def select_legal_entity(self, index=0):
-        # Находим label, поднимаемся к родительскому ant-row, затем кликаем по span.ant-select-selection-item
-        legal_row = self.page.locator(self.LEGAL_ENTITY_LABEL).locator(self.ANCESTOR_ANT_ROW)
-        legal_row.locator(self.SELECT_SELECTION_ITEM).click()
-        # Выбираем невыбранный элемент
-        self.page.locator(self.FIRST_UNSELECTED_OPTION).nth(index).click()
-        # Ждем закрытия дропдауна
-        self.page.wait_for_selector(self.SUCCESS_MESSAGE, state="visible", timeout=10000)
+        self.select_unselected_option(self.LEGAL_ENTITY_LABEL, index)
+        expect(self.page.locator(self.LEGAL_SUCCESS_MESSAGE)).to_be_visible(timeout=10000)
 
     @allure.step("Выбираю руководителя подразделения")
     def select_head(self, index=0):
-        head_row = self.page.locator(self.HEAD_LABEL).locator(self.ANCESTOR_ANT_ROW)
-        head_row.locator(self.SELECT_SELECTION_ITEM).click()
+        self.select_unselected_option(self.HEAD_LABEL, index)
+        expect(self.page.locator(self.SUCCESS_MESSAGE)).to_be_visible(timeout=10000)
 
-        # Ждем появления дропдауна и кликаем по опции внутри него
-        dropdown = self.page.locator(self.VISIBLE_DROPDOWN)
-        option = dropdown.locator(self.FIRST_UNSELECTED_OPTION).nth(index)
-        option.wait_for(state="visible", timeout=3000)
-        option.click()
-
-    @allure.step("Выбираю менеджера по закупкам")
+    @allure.step("Выбираю согласующего")
     def select_manager(self, index=0):
-        manager_row = self.page.locator(self.MANAGER_LABEL).locator(self.ANCESTOR_ANT_ROW)
-        manager_row.locator(self.SELECT_SELECTION_ITEM).click()
-
-        # Ждем появления дропдауна и кликаем по опции внутри него
-        dropdown = self.page.locator(self.VISIBLE_DROPDOWN)
-        option = dropdown.locator(self.FIRST_UNSELECTED_OPTION).nth(index)
-        option.wait_for(state="visible", timeout=3000)
-        option.click()
+        self.select_unselected_option(self.MANAGER_LABEL, index)
+        expect(self.page.locator(self.APPROVER_SUCCESS_MESSAGE)).to_be_visible(timeout=10000)
 
     @allure.step("Ввожу код подразделения: {code}")
     def fill_code(self, code):
-        self.page.locator(self.CODE_INPUT).fill(code)
+        with self.page.expect_response(
+                lambda r: r.request.method == "PATCH"
+                          and r.url.endswith("/api/subdivision")
+                          and (r.request.post_data_json or {}).get("code") == code,
+                timeout=15000,
+        ) as result:
+            self.page.locator(self.CODE_INPUT).fill(code)
+
+        assert result.value.ok, f"Не удалось сохранить код: HTTP {result.value.status}"
 
     @allure.step("Нажимаю Дочернее подразделение")
     def click_add_child_subdivision(self):
@@ -319,6 +331,81 @@ class SubdivisionsSettingsPage:
         self.page.fill(self.PRICE_LIMIT_INPUT, "")
         self.page.fill(self.PRICE_LIMIT_INPUT, value)
         # self.page.mouse.click(0, 0)
+
+
+    @allure.step("Проверяю доступных согласующих подразделения")
+    def get_approval_state(self, base_url, subdivision_id):
+        path = f"/api/subdivision/{subdivision_id}"
+
+        with self.page.expect_response(
+                lambda r: r.request.method == "GET" and r.url.endswith(path),
+                timeout=15000,
+        ) as details, self.page.expect_response(
+            lambda r: r.request.method == "GET"
+                      and r.url.endswith(path + "/approvers"),
+            timeout=15000,
+        ) as approvers:
+            self.page.goto(
+                f"{base_url}/settings/subdivision/{subdivision_id}/general"
+            )
+
+        assert details.value.ok and approvers.value.ok
+        self.page.wait_for_load_state("networkidle")
+
+        manager_id = details.value.json().get("managerId")
+        candidates = approvers.value.json()["data"]
+
+        print(
+            f"Согласующий назначен: {manager_id is not None}; "
+            f"допустимых кандидатов: {len(candidates)}"
+        )
+
+        return manager_id, candidates
+
+    @allure.step("Снимаю выбранного согласующего")
+    def clear_approver(self):
+        row = self.page.locator(self.MANAGER_LABEL).locator(self.ANCESTOR_ANT_ROW)
+        row.locator(self.SELECT_SELECTION_ITEM).hover()
+        row.locator(".ant-select-clear").click()
+
+        expect(self.page.locator(self.APPROVER_SUCCESS_MESSAGE)).to_be_visible(timeout=10000)
+
+    @allure.step("Открываю список сотрудников подразделения")
+    def open_subdivision_users(self, base_url, subdivision_id):
+        self.page.goto(f"{base_url}/settings/subdivision/{subdivision_id}/user-list")
+        self.page.wait_for_load_state("networkidle")
+
+    @allure.step("Добавляю тестового сотрудника в подразделение")
+    def add_test_approver(self, email):
+        users = SubdivisionUsersPage(self.page)
+        users.click_add_user_icon()
+
+        self.page.locator(
+            AddUserToSubdivisionModal.USER_SELECT
+        ).filter(has_text=email).click()
+
+        self.page.locator(".ant-modal-content:visible").get_by_role(
+            "button", name="Добавить", exact=True
+        ).click()
+
+        self.page.get_by_role(
+            "button", name="Подтвердить", exact=True
+        ).click(timeout=10000)
+
+        expect(
+            users.get_user_cards().filter(has_text=email)
+        ).to_have_count(1, timeout=10000)
+
+    @allure.step("Отвязываю только добавленного тестового сотрудника")
+    def remove_test_approver(self, email):
+        employee = SubdivisionUsersPage(
+            self.page
+        ).get_user_cards().filter(has_text=email)
+
+        if employee.count():
+            employee.click()
+            SubdivisionUserCard(self.page).click_unbind()
+            expect(employee).to_have_count(0, timeout=10000)
 
 class SubdivisionUsersPage:
     def __init__(self, page: Page):
@@ -564,3 +651,4 @@ class AddressModal:
 
     def is_validation_error_visible(self):
         return self.page.locator(self.VALIDATION_ERROR).is_visible()
+

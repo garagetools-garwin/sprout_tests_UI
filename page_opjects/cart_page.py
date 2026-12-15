@@ -3,8 +3,10 @@ import re
 
 import time
 import allure
-from playwright.sync_api import Page
+from playwright.sync_api import Page, expect
 from faker import Faker
+from uuid import uuid4
+
 
 fake = Faker('ru_RU')
 
@@ -138,8 +140,8 @@ class CartPage:
         self.page.locator(self.SELECT_ALL_BUTTON).click()
 
     @allure.step("Пишу комментарий")
-    def write_a_comment(self):
-        self.page.locator(self.COMMENT_TEXTAREA).type("TEST")
+    def write_a_comment(self, comment="TEST"):
+        self.page.locator(self.COMMENT_TEXTAREA).fill(comment)
     #
     @allure.step("Получаю количество товаров в корзине")
     def get_cart_items_count(self):
@@ -915,3 +917,37 @@ class CartPage:
             "order_amount": self._parse_money(order_amount.inner_text()),
             "remaining": self.get_limit_remaining(),
         }
+
+    @allure.step("Выбираю подразделение, если оно ещё не выбрано")
+    def select_subdivision_if_needed(self, name):
+        if self.get_selected_subdivision() != name:
+            self.select_subdivision(name)
+
+    @allure.step("Отправляю заявку и жду подтверждения")
+    def submit_order(self, base_url):
+        comment = f"TEST critical-way {uuid4().hex}"
+        self.write_a_comment(comment)
+
+        origin = base_url.rstrip("/")
+        with self.page.expect_response(
+                lambda r: r.request.method == "POST"
+                          and r.url == f"{origin}/api/basket/request",
+                timeout=20000,
+        ) as result:
+            self.click_send_button()
+
+        response = result.value
+        assert response.ok, f"Не удалось создать заявку: HTTP {response.status}"
+
+        approval_ids = response.json().get("selfApprovalRequestIds") or []
+        if len(approval_ids) == 1:
+            expect(self.page).to_have_url(
+                f"{origin}/request/{approval_ids[0]}", timeout=10000
+            )
+        else:
+            button = self.page.get_by_role(
+                "button", name="К моим заказам", exact=True
+            )
+            expect(button).to_be_visible(timeout=10000)
+
+        return comment

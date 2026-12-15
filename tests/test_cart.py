@@ -1736,6 +1736,7 @@ def test_subdivision_switching(base_url, page_fixture):
     autorization_page.admin_buyer_authorize()
 
     cart.open(base_url)
+    page.wait_for_load_state("networkidle")
     cart.clear_cart(base_url)
 
     page.goto(get_category_url_by_key(base_url, "/catalog/9/3059"))

@@ -11,6 +11,7 @@ from page_opjects.my_orders_page import MyOrdersPage
 from page_opjects.purchase_orders import PurchaseOrdersPage
 from page_opjects.settings_page.general_settings_page import GeneralSettingsPage
 from page_opjects.settings_page.users_settings_page import UsersSettingsPage
+from uuid import uuid4
 
 
 @allure.title("Приглашение пользователя и проверка активации")
@@ -86,14 +87,13 @@ def test_critical_way(base_url, page_fixture, delete_user_fixture):
     # buyer_page = page_fixture(role="buyer_admin")
 
     buyer_page = page_fixture()
+    buyer_auth = AutorizationPage(buyer_page)
     listing_page = ListingPage(buyer_page)
     cart_page = CartPage(buyer_page)
     my_orders_page = MyOrdersPage(buyer_page)
 
-    autorization_page = AutorizationPage(buyer_page)
-
-    autorization_page.open(base_url)
-    autorization_page.admin_buyer_authorize()
+    buyer_auth.open(base_url)
+    buyer_auth.admin_buyer_authorize()
 
     cart_page.clear_cart(base_url)
 
@@ -102,65 +102,70 @@ def test_critical_way(base_url, page_fixture, delete_user_fixture):
     listing_page.add_to_cart()
     cart_page.open(base_url)
 
-    current = cart_page.get_selected_subdivision()
-    if current != cart_page.TEST_SUBDIVISION_HIGH_LIMIT:
-        cart_page.select_subdivision(cart_page.TEST_SUBDIVISION_HIGH_LIMIT)
-        time.sleep(1)
+    # current = cart_page.get_selected_subdivision()
+    # if current != cart_page.TEST_SUBDIVISION_HIGH_LIMIT:
+    #     cart_page.select_subdivision(cart_page.TEST_SUBDIVISION_HIGH_LIMIT)
+    #     time.sleep(1)
 
-    cart_page.write_a_comment()
-    cart_page.click_send_button()
-    my_orders_page.open(base_url)
-    order_number = my_orders_page.get_order_number()
+    cart_page.select_subdivision_if_needed(cart_page.TEST_SUBDIVISION_HIGH_LIMIT)
+    comment = cart_page.submit_order(base_url)
+    order_number = my_orders_page.get_order_number(base_url, comment)
 
     # === Закупщик: согласует заказ ===
     # purchaser_page = page_fixture(role="purchaser")
 
     purchaser_page = page_fixture()
+    purchaser_auth = AutorizationPage(purchaser_page)
     purchase_orders_page = PurchaseOrdersPage(purchaser_page)
-    autorization_page = AutorizationPage(purchaser_page)
 
-    autorization_page.open(base_url)
-    autorization_page.purchaser_authorize()
+    purchaser_auth.open(base_url)
+    purchaser_auth.purchaser_authorize()
 
     purchase_orders_page.open(base_url)
     # purchase_orders_page.move_to_first_order_in_list()
     purchase_orders_page.move_to_order_with_number(order_number)
     purchase_orders_page.select_all_products_in_order()
 
-    request_id = order_number.split("-")[1]
+    purchase_orders_page.approve_selected_products()
 
-    with allure.step("Проверяю, что кнопка отправляет запрос в систему учёта"):
-        with purchaser_page.expect_response(
-                "**/change-status"
-        ) as response_info:
-            purchase_orders_page.click_approve_button_in_modal()
 
-            # Базовая проверка ответа
-            response = response_info.value
-            assert response.ok, (
-                f"Сервер вернул ошибку: HTTP {response.status}\n"
-                f"URL: {response.url}\n"
-                f"Тело: {response.text()}"
-            )
-
-            # Проверка, что ответ не пустой (без привязки к структуре)
-            response_body = response.json()
-            assert response_body, "Пустой ответ от сервера"
+    # request_id = order_number.split("-")[1]
+    #
+    # with allure.step("Проверяю, что кнопка отправляет запрос в систему учёта"):
+    #     with purchaser_page.expect_response(
+    #             "**/change-status"
+    #     ) as response_info:
+    #         purchase_orders_page.click_approve_button_in_modal()
+    #
+    #         # Базовая проверка ответа
+    #         response = response_info.value
+    #         assert response.ok, (
+    #             f"Сервер вернул ошибку: HTTP {response.status}\n"
+    #             f"URL: {response.url}\n"
+    #             f"Тело: {response.text()}"
+    #         )
+    #
+    #         # Проверка, что ответ не пустой (без привязки к структуре)
+    #         response_body = response.json()
+    #         assert response_body, "Пустой ответ от сервера"
 
     # === Менеджер контракта(продавец): принмает заказ ===
     # contract_manager_page = page_fixture(role="contract_manager")
 
-    contract_manager_page = page_fixture()
-    contract_manager_orders_page = PurchaseOrdersPage(contract_manager_page)
-    autorization_page = AutorizationPage(contract_manager_page)
+    seller_page = page_fixture()
+    seller_auth = AutorizationPage(seller_page)
+    seller_orders_page = PurchaseOrdersPage(seller_page)
 
-    autorization_page.open(base_url)
-    autorization_page.contract_manager_authorize()
+    seller_auth.open(base_url)
+    seller_auth.contract_manager_authorize()
 
-    time.sleep(2)
-    contract_manager_orders_page.open_ready_orders(base_url)
-    time.sleep(2)
-    assert contract_manager_orders_page.has_order_number(order_number)
+    seller_orders_page.open_ready_orders(base_url)
+    seller_orders_page.assert_order_visible(order_number)
+
+    # time.sleep(2)
+    # contract_manager_orders_page.open_ready_orders(base_url)
+    # time.sleep(2)
+    # assert contract_manager_orders_page.has_order_number(order_number)
 
 
 

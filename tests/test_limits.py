@@ -666,6 +666,8 @@ from page_opjects.cart_page import CartPage
 from page_opjects.listing_page import ListingPage
 from page_opjects.settings_page.limits_page import LimitsPage
 from conftest import get_category_url_by_key
+from page_opjects.settings_page.contract_detail_page import ContractPriceDisplayMode
+from page_opjects.price_expectations import money
 
 
 """
@@ -1029,30 +1031,163 @@ def open_cart_and_select_subdivision(base_url, cart, page):
 # @allure.title("L-11: Оба типа лимитов превышены — отображается только плашка цены на товар")
 # @allure.tag("limits", "combined", "critical")
 # @allure.severity(allure.severity_level.CRITICAL)
-# def test_both_limit_types_exceeded(base_url, page_fixture):
-#     """
-#     Лимит на сумму заказа: 200₽ (подразделение).
-#     Лимит на цену за ед.: 300₽ (подразделение).
-#     Товар > 300₽.
-#     Отображается только плашка лимита цены на товар, кнопка disabled.
-#     """
-#     page = page_fixture()
-#     auth, cart, listing, limits = init_all(page)
-#     auth_and_clear(base_url, page, auth, cart)
-#
-#     with allure.step("Устанавливаю оба лимита подразделения низкими"):
-#         limits.set_subdivision_limits(base_url, SUBDIVISION_ID, purchase="200", item_price=LOW)
-#         limits.set_company_item_price_limit(base_url, HIGH)
-#         limits.delete_personal_limit(base_url, TEST_USER_EMAIL)
-#
-#     add_item(page, base_url, listing, min_price=301)
-#     open_cart_and_select_subdivision(base_url, cart, page)
-#
-#     with allure.step("Проверяю: отображается только плашка лимита цены на товар"):
-#         limits.assert_blocked_by_item_price_limit(cart)
+@allure.title("Оба типа лимитов превышены — плашка цены на товар во всех режимах НДС")
+def test_both_limit_types_exceeded(base_url, page_fixture):
+    page = page_fixture()
+    auth, cart, listing, limits = init_all(page)
 
+    auth_and_clear(base_url, page, auth, cart)
 
+    seller_page = page_fixture()
+    seller_auth = AutorizationPage(seller_page)
 
+    seller_auth.open(base_url)
+    seller_auth.admin_seller_authorize()
+
+    price_mode = ContractPriceDisplayMode(seller_page)
+    contract_path = base_url + "/settings/contract/6/general"
+
+    seller_page.goto(contract_path)
+    initial_mode = price_mode.get_mode()
+
+    assert initial_mode in ContractPriceDisplayMode.ALL_MODES
+
+    print(f"Исходный режим: {initial_mode}")
+
+    def switch_mode(mode):
+        seller_page.goto(contract_path)
+
+        assert price_mode.set_mode(mode)
+
+        seller_page.reload()
+        actual = price_mode.get_mode()
+
+        print(f"Режим договора: {mode}; после reload: {actual}")
+
+        assert actual == mode
+
+    try:
+        with allure.step("Устанавливаю оба лимита подразделения низкими"):
+            limits.set_subdivision_limits(
+                base_url,
+                SUBDIVISION_ID,
+                purchase="200",
+                item_price=LOW,
+            )
+
+            limits.set_company_item_price_limit(base_url, HIGH)
+            limits.delete_personal_limit(base_url, TEST_USER_EMAIL)
+
+        with allure.step("Подбираю товар по цене без НДС > 301 ₽"):
+            switch_mode(ContractPriceDisplayMode.WITHOUT_VAT)
+
+            add_item(page, base_url, listing, min_price=301)
+            open_cart_and_select_subdivision(base_url, cart, page)
+
+        identity = None
+
+        for mode, api_mode in (
+            (ContractPriceDisplayMode.WITHOUT_VAT, "without_vat"),
+            (ContractPriceDisplayMode.BOTH, "both"),
+            (ContractPriceDisplayMode.WITH_VAT, "with_vat"),
+        ):
+            with allure.step(f"Проверяю оба лимита в режиме «{mode}»"):
+                switch_mode(mode)
+
+                basket = cart.open_with_basket_response(base_url)
+
+                assert len(basket["goods"]) == 1
+
+                good = basket["goods"][0]
+
+                net = money(good["price"])
+                gross = money(good["priceWithTaxes"])
+                count = int(good["count"])
+
+                diagnostics = (
+                    f"Режим: {mode}\n"
+                    f"Режим API: {good['priceDisplayMode']}\n"
+                    f"Товар ID: {good['goodId']}\n"
+                    f"Цена без НДС: {net:.2f} ₽\n"
+                    f"Цена с НДС: {gross:.2f} ₽\n"
+                    f"Количество: {count}\n"
+                    f"Сумма без НДС: {net * count:.2f} ₽\n"
+                    f"Лимит цены: {basket['maxGoodPrice']} ₽\n"
+                    f"Лимит закупки: {basket['availableLimit']} ₽"
+                )
+
+                print("\n" + "=" * 80)
+                print(diagnostics)
+
+                allure.attach(
+                    diagnostics,
+                    name=f"Расчёты — {mode}",
+                )
+
+                assert basket["subdivisionId"] == SUBDIVISION_ID
+                assert good["priceDisplayMode"] == api_mode
+
+                assert money(basket["maxGoodPrice"]) == money(LOW)
+                assert money(basket["availableLimit"]) == money("200")
+
+                assert net > money(LOW), (
+                    "Товар не превышает лимит цены без НДС"
+                )
+
+                assert net * count > money("200"), (
+                    "Товар не превышает лимит закупки"
+                )
+
+                assert gross > net, "Для проверки нужен товар с НДС"
+
+                current = (
+                    basket["id"],
+                    good["goodId"],
+                    count,
+                    net,
+                    gross,
+                )
+
+                if identity is None:
+                    identity = current
+                else:
+                    assert current == identity, (
+                        "При смене режима изменились товар или его цена"
+                    )
+
+                limits.assert_blocked_by_item_price_limit(cart)
+
+                assert not cart.is_item_checkbox_checked(0), (
+                    "Недоступный товар выбран для заказа"
+                )
+
+                expect(
+                    page.locator(cart.LIMIT_EXCEEDED_BANNER_2)
+                ).to_be_hidden(timeout=5000)
+
+                print(
+                    "ПРОЙДЕНО: кнопка заблокирована, "
+                    "видна только плашка цены товара"
+                )
+
+                allure.attach(
+                    page.screenshot(),
+                    name=f"Корзина — {mode}",
+                    attachment_type=allure.attachment_type.PNG,
+                )
+
+    finally:
+        try:
+            cart.clear_cart(base_url)
+
+            limits.set_subdivision_limits(
+                base_url,
+                SUBDIVISION_ID,
+                purchase=HIGH,
+                item_price=HIGH,
+            )
+        finally:
+            switch_mode(initial_mode)
 
 
 
@@ -1348,24 +1483,24 @@ def test_no_item_price_limits_at_all(base_url, page_fixture):
             limits.set_subdivision_limits(base_url, SUBDIVISION_ID, purchase=HIGH, item_price=HIGH)
 
 
-@allure.title("Оба типа лимитов превышены — отображается только плашка цены на товар")
-def test_both_limit_types_exceeded(base_url, page_fixture):
-    page = page_fixture()
-    auth, cart, listing, limits = init_all(page)
-    auth_and_clear(base_url, page, auth, cart)
-
-    try:
-        with allure.step("Устанавливаю оба лимита подразделения низкими"):
-            limits.set_subdivision_limits(base_url, SUBDIVISION_ID, purchase="200", item_price=LOW)
-            limits.set_company_item_price_limit(base_url, HIGH)
-            limits.delete_personal_limit(base_url, TEST_USER_EMAIL)
-
-        add_item(page, base_url, listing, min_price=301)
-        open_cart_and_select_subdivision(base_url, cart, page)
-
-        with allure.step("Проверяю: только плашка лимита цены на товар"):
-            limits.assert_blocked_by_item_price_limit(cart)
-
-    finally:
-        with allure.step("Постусловие: возвращаю высокие лимиты подразделения"):
-            limits.set_subdivision_limits(base_url, SUBDIVISION_ID, purchase=HIGH, item_price=HIGH)
+# @allure.title("Оба типа лимитов превышены — отображается только плашка цены на товар")
+# def test_both_limit_types_exceeded(base_url, page_fixture):
+#     page = page_fixture()
+#     auth, cart, listing, limits = init_all(page)
+#     auth_and_clear(base_url, page, auth, cart)
+#
+#     try:
+#         with allure.step("Устанавливаю оба лимита подразделения низкими"):
+#             limits.set_subdivision_limits(base_url, SUBDIVISION_ID, purchase="200", item_price=LOW)
+#             limits.set_company_item_price_limit(base_url, HIGH)
+#             limits.delete_personal_limit(base_url, TEST_USER_EMAIL)
+#
+#         add_item(page, base_url, listing, min_price=301)
+#         open_cart_and_select_subdivision(base_url, cart, page)
+#
+#         with allure.step("Проверяю: только плашка лимита цены на товар"):
+#             limits.assert_blocked_by_item_price_limit(cart)
+#
+#     finally:
+#         with allure.step("Постусловие: возвращаю высокие лимиты подразделения"):
+#             limits.set_subdivision_limits(base_url, SUBDIVISION_ID, purchase=HIGH, item_price=HIGH)

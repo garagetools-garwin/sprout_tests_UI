@@ -66,3 +66,21 @@ class PurchaseOrdersPage:
     def click_approve_button_in_modal(self):
         self.page.locator(self.APPROVE_BUTTON_IN_MODAL).click()
 
+    @allure.step("Согласовываю выбранные товары и проверяю ответ сервера")
+    def approve_selected_products(self):
+        with self.page.expect_response(
+                lambda r: r.request.method == "POST"
+                          and r.url.endswith("/api/supply/change-status"),
+                timeout=20000,
+        ) as result:
+            self.click_approve_button_in_modal()
+
+        response = result.value
+        assert response.ok, f"Не удалось согласовать заявку: HTTP {response.status}"
+        assert response.json(), "Пустой ответ на согласование"
+
+    @allure.step("Проверяю наличие заявки {order_number}")
+    def assert_order_visible(self, order_number):
+        order = self.page.locator(self.ORDER_ROW).get_by_text(order_number, exact=True)
+        expect(order).to_be_visible(timeout=10000)
+
