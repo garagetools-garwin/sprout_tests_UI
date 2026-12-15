@@ -537,7 +537,7 @@ def test_open_user_delete_modal(base_url, page_fixture):
     cards = users.get_users_cards()
     cards.first.click()
     page.locator("button:has-text('Удалить')").click()
-    assert page.locator("text='Вы уверены, что хотите удалить пользователя?'").is_visible()
+    expect(page.locator(".delete-user-card").get_by_text("Удалить пользователя?", exact=True)).to_be_visible()
 
 @allure.title("Обязательность всех полей для нового пользователя")
 def test_mandatory_all_fields_for_user(base_url, page_fixture):
@@ -642,55 +642,62 @@ def test_user_edit_and_save(base_url, page_fixture):
     assert page.locator("text=Данные пользователя успешно изменены").is_visible(timeout=4000)
     assert cards.first.locator(f':has-text("{last_name} {first_name} {patronymic}")').first.is_visible()
 
-@allure.title("Операция с ролями (выбор, проверка доступных ролей, массовый выбор)")
+@allure.title("Операция с ролями владельца аккаунта (массовый выбор и доступы)")
 def test_roles_selection_in_user_card(base_url, page_fixture):
     page = page_fixture()
     users = UsersSettingsPage(page)
     autorization_page = AutorizationPage(page)
     modal = UserModal(page)
-
     autorization_page.open(base_url)
     autorization_page.admin_buyer_authorize()
     users.open(base_url)
-    cards = users.get_users_cards()
-    modal.open_last_user_card(cards)
-
+    modal.open_last_user_card(users.get_users_cards())
     roles_block = modal.get_roles_block()
-    with allure.step("Проверяю, что отображаются роли 'Пользователь' и 'Администратор аккаунта'"):
-        expect(roles_block.locator("text=Администратор аккаунта")).to_be_visible(timeout=10000)
+    expect(roles_block.get_by_text("Владелец аккаунта", exact=True)).to_be_visible()
+    expect(roles_block.get_by_text("Администратор аккаунта", exact=True)).to_be_visible()
 
-    modal.click_main_role_button()
-    modal.deselect_all_roles()
+    full_name = "Тестовый Покупатель (администратор) (ФИО пользователя)"
+    try:
+        with allure.step("Выбираю все роли и затем снимаю дополнительные роли владельца"):
+            modal.click_main_role_button()
+            all_checkbox = page.locator(modal.ALL_CHECKBOX).first
+            if not all_checkbox.is_checked():
+                modal.select_all_roles()
+            expect(all_checkbox).to_be_checked(timeout=10000)
+            modal.deselect_all_roles()
+            expect(all_checkbox).not_to_be_checked(timeout=10000)
 
-    with allure.step("Проверяю, что ссылка /request-list/manager НЕ отображается (Доступна только закупщику)"):
-        assert not modal.is_manager_link_visible()
+        with allure.step("Владелец остаётся администратором, закупщик и руководитель сняты"):
+            expect(roles_block.get_by_text("Администратор аккаунта", exact=True)).to_be_visible()
+            expect(roles_block.get_by_text("Закупщик", exact=True)).to_be_hidden()
+            expect(roles_block.get_by_text("Руководитель подразделения", exact=True)).to_be_hidden()
 
-    modal.go_to_url(f"{base_url}/settings/subdivision/136/general")
-    modal.open_head_role_selector()
-    full_name = "Тестовый Покупатель (администратор) (ФИО пользователя)"  # подставьте нужное ФИО
+        with allure.step("Администратору доступен раздел заказов на закупку"):
+            expect(page.locator(modal.MANAGER_LINK)).to_be_visible(timeout=10000)
 
-    with allure.step("Проверяю, что ФИО в подразделении отсутствует"):
-        assert full_name not in page.content()
+        with allure.step("Администратор остаётся кандидатом в руководители подразделения"):
+            modal.go_to_url(f"{base_url}/settings/subdivision/136/general")
+            modal.open_head_role_selector()
+            expect(page.locator(".ant-select-dropdown:visible").get_by_text(full_name, exact=True)).to_be_visible(timeout=10000)
+    finally:
+        with allure.step("Возвращаю все роли тестовому владельцу"):
+            modal.go_to_url(base_url + "/settings/account/user-list")
+            modal.open_last_user_card(users.get_users_cards())
+            expect(modal.get_roles_block().get_by_text("Владелец аккаунта", exact=True)).to_be_visible()
+            modal.click_main_role_button()
+            all_checkbox = page.locator(modal.ALL_CHECKBOX).first
+            if not all_checkbox.is_checked():
+                modal.select_all_roles()
+            expect(all_checkbox).to_be_checked(timeout=10000)
+            roles_block = modal.get_roles_block()
+            for role in ("Администратор аккаунта", "Закупщик", "Руководитель подразделения"):
+                expect(roles_block.get_by_text(role, exact=True)).to_be_visible(timeout=10000)
 
-    modal.go_to_url(base_url + "/settings/account/user-list")
-    modal.open_last_user_card(cards)
-    modal.click_main_role_button()
-    modal.select_all_roles()
+    with allure.step("После восстановления ролей владелец доступен в списке руководителей"):
+        modal.go_to_url(f"{base_url}/settings/subdivision/136/general")
+        modal.open_head_role_selector()
+        expect(page.locator(".ant-select-dropdown:visible").get_by_text(full_name, exact=True)).to_be_visible(timeout=10000)
 
-    roles_block = modal.get_roles_block()
-    with allure.step("Проверяю, что все роли теперь видимы в карточке"):
-        assert roles_block.locator("text=Администратор аккаунта").is_visible()
-        assert roles_block.locator("text=Закупщик").is_visible()
-        assert roles_block.locator("text=Руководитель подразделения").is_visible()
-
-    with allure.step("Проверяю, что ссылка /request-list/manager отображается (Доступна только закупщику)"):
-        assert modal.is_manager_link_visible()
-
-    modal.go_to_url(f"{base_url}/settings/subdivision/136/general")
-    modal.open_head_role_selector()
-    with allure.step("Проверяю, что теперь ФИО присутствует хотя бы 1 раз"):
-        expect(page.locator(f"text={full_name}")).to_be_visible(timeout=5000)
-        assert full_name in page.content()
 
 @allure.title("Рутового пользователя нельзя удалить/отменить роль админстратора")
 def test_root_user_cannot_be_deleted(base_url, page_fixture):

@@ -1736,12 +1736,17 @@ def test_subdivision_switching(base_url, page_fixture):
     autorization_page.admin_buyer_authorize()
 
     cart.open(base_url)
+
+    page.wait_for_load_state("networkidle")
     cart.clear_cart(base_url)
 
-    page.goto(get_category_url_by_key(base_url, "/catalog/9/3059"))
+    category_path = "/catalog/9/3707" if "stage.sprout-store.ru" in base_url else "/catalog/9/3059"
+    page.goto(get_category_url_by_key(base_url, category_path))
     listing.add_expensive_item_to_cart(1)
 
     cart.open(base_url)
+
+    page.wait_for_load_state("networkidle")
 
     try:
         with allure.step(f"Предусловие: Устанавливаю подразделение {SUBDIVISION_HIGH_LIMIT}"):
@@ -1760,6 +1765,8 @@ def test_subdivision_switching(base_url, page_fixture):
         print(f"Лимит подразделения HIGH_LIMIT в настройках: {initial_remaining_limit_from_settings}")
 
         cart.open(base_url)
+
+        page.wait_for_load_state("networkidle")
 
         with allure.step("Шаг 1: Проверяю отображение текущего подразделения и лимита"):
             initial_subdivision = cart.get_selected_subdivision()
@@ -1838,6 +1845,7 @@ def test_subdivision_switching(base_url, page_fixture):
         with allure.step(f"Постусловие: Возвращаю подразделение {SUBDIVISION_HIGH_LIMIT}"):
             try:
                 cart.open(base_url)
+                page.wait_for_load_state("networkidle")
                 current = cart.get_selected_subdivision()
 
                 if current != SUBDIVISION_HIGH_LIMIT:
