@@ -2,6 +2,7 @@
 import os
 import time
 import random
+import re
 from faker import Faker
 import allure
 from playwright.sync_api import Page, expect
@@ -219,7 +220,7 @@ class SubdivisionsSettingsPage:
     HEAD_LABEL = "label:has-text('Руководитель подразделения')"
     MANAGER_LABEL = "label:has-text('Согласующий')"
 
-    FIRST_UNSELECTED_OPTION = ".ant-select-item-option:not(.ant-select-item-option-selected):not(.ant-select-item-option-disabled):has(.ant-select-item-option-content:not(:empty))"
+    FIRST_UNSELECTED_OPTION = ".ant-select-item-option:not(.ant-select-item-option-selected):not(.ant-select-item-option-disabled)"
 
     # XPath для подъема к родительскому ant-row
     ANCESTOR_ANT_ROW = "xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' ant-form-item ')][1]"
@@ -265,7 +266,7 @@ class SubdivisionsSettingsPage:
     def select_unselected_option(self, label, index=0):
         row = self.page.locator(label).locator(self.ANCESTOR_ANT_ROW)
         row.locator(self.SELECT_SELECTION_ITEM).click()
-        option = self.page.locator(self.VISIBLE_DROPDOWN).locator(self.FIRST_UNSELECTED_OPTION).nth(index)
+        option = self.page.locator(self.VISIBLE_DROPDOWN).locator(self.FIRST_UNSELECTED_OPTION).filter(has_text=re.compile(r"\S")).nth(index)
         option.wait_for(state="visible", timeout=10000)
         print(f"Выбираю: {option.inner_text()}")
         option.click()

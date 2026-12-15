@@ -1516,7 +1516,8 @@ def test_subdivision_switching(base_url, page_fixture):
     cart.open(base_url)
     cart.clear_cart(base_url)
 
-    page.goto(get_category_url_by_key(base_url, "/catalog/9/3059"))
+    category_path = "/catalog/9/3707" if "stage.sprout-store.ru" in base_url else "/catalog/9/3059"
+    page.goto(get_category_url_by_key(base_url, category_path))
     listing.add_expensive_item_to_cart(1)
 
     cart.open(base_url)

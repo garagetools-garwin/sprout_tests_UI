@@ -260,19 +260,12 @@ class UserModal:
         all_checkbox = self.page.locator(self.ALL_CHECKBOX).first
         all_checkbox.click()
 
-    @allure.step("Перехожу в подразделение и раскрываю поиск по 'Руководитель подразделения'")
+    @allure.step("Раскрываю список руководителей подразделения")
     def open_head_role_selector(self):
-        # Если есть кнопка очистки (ant-select-clear), кликаем по ней
-        inp = self.page.locator(self.HEAD_ROLE_LABEL).locator(
+        field = self.page.locator(self.HEAD_ROLE_LABEL).locator(
             "xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' ant-form-item ')][1]"
         )
-        inp.hover()
-        clear_btn = inp.locator('span.ant-select-clear')
-        if clear_btn.count() > 0 and clear_btn.is_visible():
-            clear_btn.hover()
-            clear_btn.click()
-        inp = inp.locator(".ant-select-selector")
-        inp.click()
+        field.locator(".ant-select-selector").click()
 
     @allure.step("Перехожу по ссылке {url}")
     def go_to_url(self, url):
