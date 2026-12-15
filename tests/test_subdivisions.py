@@ -237,23 +237,53 @@ def test_edit_subdivision_settings(base_url, page_fixture):
     page = page_fixture()
     subdivisions = SubdivisionsSettingsPage(page)
     autorization_page = AutorizationPage(page)
+    subdivision_id = 153
+    test_email = "testgarwin_yur@mail.ru"
+    temporary_member = False
+    temporary_id = None
 
     autorization_page.open(base_url)
     autorization_page.admin_buyer_authorize()
     subdivisions.open(base_url)
-    page.goto(f"{base_url}/settings/subdivision/153/general")
+    page.goto(f"{base_url}/settings/subdivision/{subdivision_id}/general")
 
-    with allure.step("Выбираю юридическое лицо"):
-        subdivisions.select_legal_entity()
-
-    with allure.step("Выбираю руководителя"):
-        subdivisions.select_head()
-
-    with allure.step("Выбираю согласующего"):
-        subdivisions.select_manager()
-
-    with allure.step("Ввожу код подразделения"):
-        subdivisions.fill_code(f"TEST{random.randint(0, 999)}")
+    try:
+        with allure.step("Выбираю юридическое лицо"):
+            subdivisions.select_legal_entity()
+        with allure.step("Выбираю руководителя"):
+            subdivisions.select_head()
+        with allure.step("Проверяю наличие допустимого согласующего"):
+            manager_id, candidates = subdivisions.get_approval_state(base_url, subdivision_id)
+            if not any(candidate["id"] != manager_id for candidate in candidates):
+                if manager_id is not None and any(candidate["id"] == manager_id for candidate in candidates):
+                    # Единственный допустимый кандидат уже назначен: проверяю повторное назначение.
+                    subdivisions.clear_approver()
+                else:
+                    assert manager_id is None, "Назначенный согласующий недоступен для повторного назначения"
+                    subdivisions.open_subdivision_users(base_url, subdivision_id)
+                    employees = SubdivisionUsersPage(page).get_user_cards().filter(has_text=test_email)
+                    assert employees.count() == 0, "Тестовый сотрудник уже состоит в подразделении, но не может согласовывать"
+                    temporary_member = True
+                    subdivisions.add_test_approver(test_email)
+                    _, candidates = subdivisions.get_approval_state(base_url, subdivision_id)
+                    assert len(candidates) == 1, "Ожидался один новый допустимый кандидат"
+                    temporary_id = candidates[0]["id"]
+        with allure.step("Выбираю согласующего"):
+            subdivisions.select_manager()
+        with allure.step("Ввожу код подразделения"):
+            code = f"TEST{random.randint(0, 999)}"
+            subdivisions.fill_code(code)
+            page.reload()
+            expect(page.locator(subdivisions.CODE_INPUT)).to_have_value(code, timeout=10000)
+    finally:
+        if temporary_member:
+            with allure.step("Возвращаю исходное состояние согласующего и состава подразделения"):
+                current_manager, _ = subdivisions.get_approval_state(base_url, subdivision_id)
+                if current_manager is not None:
+                    assert current_manager == temporary_id, "Нельзя удалять назначение другого согласующего"
+                    subdivisions.clear_approver()
+                subdivisions.open_subdivision_users(base_url, subdivision_id)
+                subdivisions.remove_test_approver(test_email)
 
 
 @allure.title("Добавление и удаление дочернего подразделения")
